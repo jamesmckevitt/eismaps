@@ -74,10 +74,21 @@ def test_ion_with_no_template_gets_a_generic_fit():
     assert fit.template['wmin'] < 278.402 < fit.template['wmax']
 
 
-def test_generic_fit_of_another_line_is_not_named_after_the_title():
+def test_named_window_is_not_fitted_at_another_line():
+    # The strongest line is 0.22 A from the title's wavelength, so it is not the named line.
     wave, inten, errs = spectrum([(3000.0, 278.62, 0.03)], 278.14, 278.70)
-    fit = choose_fit('Mg VII 278.400', 278.14, 278.70, wave, inten, errs)
-    assert fit.line.startswith('Line at 278.6')
+    assert choose_fit('Mg VII 278.400', 278.14, 278.70, wave, inten, errs) is None
+
+
+def test_named_window_is_not_fitted_at_another_ions_line():
+    # Fe XVII has no template line near 269.25 A; the strongest line is Mg VI 268.986.
+    wave, inten, errs = spectrum([(3000.0, 268.986, 0.03)], 268.81, 269.68)
+    assert choose_fit('Fe XVII 269.250', 268.81, 269.68, wave, inten, errs) is None
+
+
+def test_unnamed_window_still_uses_its_strongest_line():
+    wave, inten, errs = spectrum([(3000.0, 268.986, 0.03)], 268.81, 269.68)
+    assert choose_fit('LINE 4', 268.81, 269.68, wave, inten, errs).line == 'Mg VI 268.986'
 
 
 def test_empty_window_has_no_fit():

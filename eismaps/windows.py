@@ -253,6 +253,12 @@ def _target_line(title, low, high, wave, inten, errs, n_wave):
     if peak is None:
         return None
     nearby = [line for line in lines if abs(line[2] - peak) < LINE_MATCH]
+    if ions:
+        # The named ion has no template line here, so only a peak at the title's
+        # wavelength that is no other ion's line is taken to be the named line.
+        if nearby or title_wave is None or abs(peak - title_wave) > TITLE_MATCH:
+            return None
+        return peak
     return min(nearby, key=lambda line: abs(line[2] - peak)) if nearby else peak
 
 
