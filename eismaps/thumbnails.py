@@ -896,7 +896,8 @@ def _level0_skip(header, reason):
     they are not in the level 1 archive either.
     """
     if str(header.get('SCI_OBJ', '')).strip().upper() == 'ENG':
-        return f'{reason}, and the level 0 file is an engineering observation ({str(header.get("STUD_ACR", "")).strip()})'
+        study = str(header.get('STUD_ACR', '')).strip()
+        return f'{reason}, and the level 0 file is an engineering observation' + (f' ({study})' if study else '')
     slit = str(header.get('SLIT_ID', '')).strip()
     if slit in LEVEL0_SLITS:
         return None
@@ -947,9 +948,9 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
     dict
         Record of the raster, written as `<level 0 file>.json` beside the
         thumbnails. A raster with no complete level 1 file is made from its
-        level 0 file, or recorded as `skipped` for a slot observation. A
-        raster that could not be processed has `error` set, and is written
-        with `.error` added to the name.
+        level 0 file, or recorded as `skipped` for a slot or engineering
+        observation. A raster that could not be processed has `error` set,
+        and is written with `.error` added to the name.
     """
     started = time.perf_counter()
     local = os.path.exists(timestamp_or_file)

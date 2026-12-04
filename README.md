@@ -185,7 +185,7 @@ fd_chi2 = extras['chi2']
 YYYY/MM/DD/eis_l0_<time>.fits/eis_l0_<time>.fits_line_NN_<title>.<int|vel|wid>.gif
 ```
 
-`int` is the window summed over wavelength, calibrated with Del Zanna (2025) by default. `vel` and `wid` are the Doppler velocity and width from a Gaussian fit of the line named in the window title, or of the strongest line in a narrow window whose title names no line with a template. Velocities are relative to the median of each raster column. Full-CCD windows get a detector image and spectrum in photons/s instead.
+`int` is the window summed over wavelength, calibrated with Del Zanna (2025) by default. `vel` and `wid` are the Doppler velocity and width from a Gaussian fit of the line named in the window title. In a narrow window whose named ion has no template, the peak at the title's wavelength is fitted, and in a narrow window named after no ion, the strongest line. Velocities are relative to the median of each raster column. Full-CCD windows get a detector image and spectrum in photons/s instead.
 
 ```python
 from eismaps import make_thumbnails
@@ -199,7 +199,7 @@ From the command line, for rasters by time, whole days or files:
 eismaps-solarb-thumbnails --date 2013-01-16 --output thumbnails --processes 8
 ```
 
-Files are downloaded from the MSSL mirror, or from NRL, and deleted afterwards. A JSON file beside each raster's thumbnails records what was done, and rasters already done are skipped unless `--overwrite` is given. Rasters with no complete level 1 file get `int` thumbnails from their level 0 file, which show the counts per second above the median of each spectrum, without calibration. The 40 and 266 arcsec slot observations are skipped.
+Files are downloaded from the MSSL mirror, or from NRL, and deleted afterwards. A JSON file beside each raster's thumbnails records what was done, and rasters already done are skipped unless `--overwrite` is given. Rasters with no complete level 1 file get `int` thumbnails from their level 0 file, which show the counts per second above the median of each spectrum, without calibration. The 40 and 266 arcsec slot observations and engineering observations are skipped.
 
 These options are also keywords of `make_thumbnails()`, with underscores:
 
