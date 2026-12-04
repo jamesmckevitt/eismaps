@@ -667,3 +667,13 @@ def test_local_level0_slot_file_is_skipped(tmp_path):
     path = write_level0(tmp_path / 'eis_l0_20130116_093720.fits.gz', counts, [1_000_000] * 2, n_raster=2, slit='40"')
     record = thumbnails.process_raster(path, str(tmp_path / 'out'))
     assert 'skipped' in record and 'error' not in record
+
+
+def test_engineering_level0_file_is_skipped(tmp_path, monkeypatch):
+    def unavailable(*args):
+        raise RasterUnavailable('No complete HDF5 files for 20250326_040012')
+
+    monkeypatch.setattr(thumbnails, 'fetch_raster', unavailable)
+    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp: {'SLIT_ID': '1"', 'SCI_OBJ': 'ENG', 'STUD_ACR': 'regcal074'})
+    record = thumbnails.process_raster('20250326_040012', str(tmp_path))
+    assert 'engineering' in record['skipped'] and 'error' not in record

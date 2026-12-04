@@ -888,7 +888,13 @@ def make_level0_thumbnails(level0_file, output_root, min_good_fraction=MIN_GOOD_
 
 
 def _level0_skip(header, reason):
-    """Return why a level 0 file gets no thumbnails, or None if it gets them."""
+    """Return why a level 0 file gets no thumbnails, or None if it gets them.
+
+    Engineering observations, such as darks and flat fields, are skipped, as
+    they are not in the level 1 archive either.
+    """
+    if str(header.get('SCI_OBJ', '')).strip().upper() == 'ENG':
+        return f'{reason}, and the level 0 file is an engineering observation ({str(header.get("STUD_ACR", "")).strip()})'
     slit = str(header.get('SLIT_ID', '')).strip()
     if slit in LEVEL0_SLITS:
         return None

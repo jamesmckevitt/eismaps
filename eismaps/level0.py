@@ -114,7 +114,12 @@ def read_level0(path):
             raise ValueError(f'{n_rows} rows for {primary.get("NEXP")} exposures, {n_exposures} per position')
         n_positions = n_rows // n_exposures
 
-        duration = _column(table, 'mhc_dur').reshape(n_positions, n_exposures) / 1e6
+        # MHC_DUR is in microseconds. Where it is missing, EXP_DUR is used, in 10 ms.
+        duration = _column(table, 'mhc_dur') / 1e6
+        names = {n.lower() for n in table.columns.names}
+        if 'exp_dur' in names:
+            duration = np.where(duration > 0, duration, _column(table, 'exp_dur') / 100)
+        duration = duration.reshape(n_positions, n_exposures)
         medians = [_upper_median(d[d > 0]) if (d > 0).any() else 0.0 for d in duration.T]
         exposure = int(np.argmax(medians))
         rows = np.arange(n_rows).reshape(n_positions, n_exposures)[:, exposure]
