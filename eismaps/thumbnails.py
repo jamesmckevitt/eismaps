@@ -576,6 +576,8 @@ def render_thumbnail(image, extent, labels, title, subtitle, measurement, path, 
     shown = axes.imshow(image, origin='lower', aspect='auto', extent=extent, cmap=cmap, norm=norm,
                         interpolation='nearest')
     figure.colorbar(shown, cax=bar, label=label, extend=extend)
+    if width < MIN_LABELLED_MAP_WIDTH:
+        axes.set_xticks([0.5 * (extent[0] + extent[1])])
     axes.set_xlabel(labels[0])
     axes.set_ylabel(labels[1])
     figure.suptitle(f'{title}\n{subtitle}', fontsize=11)
