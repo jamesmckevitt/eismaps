@@ -402,15 +402,15 @@ def _axes(cube):
     """Return the image extent and axis labels of a window.
 
     Solar-X and Solar-Y in arcsec come from the cube WCS, which holds the
-    pointing correction. Sit-and-stare observations have time along X. A map
-    of one column is drawn as a strip as wide as the slit.
+    pointing correction. Sit-and-stare observations have time along X, and
+    exposures that were not taken, as in an observation stopped early, are
+    left out. A map of one column is drawn as a strip as wide as the slit.
 
     Returns
     -------
     tuple
-        Extent as (left, right, bottom, top), X label, Y label, True if the
-        columns run backwards in time and must be reversed, and True if X and
-        Y are both in arcsec.
+        Extent as (left, right, bottom, top), X label, Y label, the columns
+        to draw from left to right, and True if X and Y are both in arcsec.
     """
     n_y, n_x = cube.data.shape[:2]
     names = cube.wcs.world_axis_physical_types
@@ -426,20 +426,24 @@ def _axes(cube):
     half_y = 0.5 * (world_y[1] - world_y[0])
     bottom, top = world_y[0] - half_y, world_y[2] + half_y
     y_label = 'Solar-Y (arcsec)'
+    every = slice(None)
 
     slit = _slit_width(cube)
     if n_x == 1 and slit:
-        return (world_x[0] - 0.5 * slit, world_x[0] + 0.5 * slit, bottom, top), 'Solar-X (arcsec)', y_label, False, True
+        return (world_x[0] - 0.5 * slit, world_x[0] + 0.5 * slit, bottom, top), 'Solar-X (arcsec)', y_label, every, True
 
     if cube.meta['mod_index'].get('obs_type') == 'sit-and-stare':
-        times = np.array(cube.meta['date_obs'], dtype='datetime64[ms]')
+        # An exposure that was not taken has no duration and a placeholder time.
+        duration = np.asarray(cube.meta.get('duration', np.ones(n_x)), dtype=float)
+        taken = np.flatnonzero(duration > 0) if duration.size == n_x and (duration > 0).any() else np.arange(n_x)
+        times = np.array(cube.meta['date_obs'], dtype='datetime64[ms]')[taken]
         minutes = (times - times.min()) / np.timedelta64(60, 's')
-        reverse = minutes[0] > minutes[-1]
         span = float(minutes.max())
-        half_t = 0.5 * span / (n_x - 1) if n_x > 1 and span > 0 else 0.5
-        return (-half_t, span + half_t, bottom, top), 'Time since first exposure (minutes)', y_label, bool(reverse), False
+        half_t = 0.5 * span / (taken.size - 1) if taken.size > 1 and span > 0 else 0.5
+        order = taken[np.argsort(minutes, kind='stable')]
+        return (-half_t, span + half_t, bottom, top), 'Time since first exposure (minutes)', y_label, order, False
 
-    return (world_x[0] - half_x, world_x[2] + half_x, bottom, top), 'Solar-X (arcsec)', y_label, False, True
+    return (world_x[0] - half_x, world_x[2] + half_x, bottom, top), 'Solar-X (arcsec)', y_label, every, True
 
 
 def _pixel_axes(cube):
@@ -454,10 +458,10 @@ def _pixel_axes(cube):
         As for :func:`_axes`, with X and Y not on the same scale.
     """
     n_y, n_x = cube.data.shape[:2]
-    extent, x_label, y_label, reverse, equal = _axes(cube)
+    extent, x_label, y_label, order, equal = _axes(cube)
     if equal:
         extent, x_label = (-0.5, n_x - 0.5, *extent[2:]), 'Raster position (pixels)'
-    return (extent[0], extent[1], -0.5, n_y - 0.5), x_label, 'Slit position (pixels)', reverse, False
+    return (extent[0], extent[1], -0.5, n_y - 0.5), x_label, 'Slit position (pixels)', order, False
 
 
 def _log_norm(low, high):
@@ -790,8 +794,7 @@ def _raster_thumbnails(data_file, output_root, calibration, exposure, reference_
                 cube = _read_cube(source, iwin, exposure)
                 entry['pixel_axes'] = True
             wave, inten, errs = cube_arrays(cube)
-            extent, x_label, y_label, reverse, equal = _pixel_axes(cube) if source == centred else _axes(cube)
-            order = slice(None, None, -1) if reverse else slice(None)
+            extent, x_label, y_label, order, equal = _pixel_axes(cube) if source == centred else _axes(cube)
             labels = (x_label, y_label)
             heading = f'{title.strip()} [{low:.2f}-{high:.2f} $\\AA$]'
 

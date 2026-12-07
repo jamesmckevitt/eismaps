@@ -424,12 +424,29 @@ class FakeColumnCube:
 
 
 def test_one_column_is_a_strip_as_wide_as_the_slit():
-    extent, x_label, y_label, reverse, equal = _axes(FakeColumnCube())
+    extent, x_label, y_label, order, equal = _axes(FakeColumnCube())
     assert extent[:2] == pytest.approx((-0.94, 0.06))
     assert extent[2:] == pytest.approx((-1401.7, -889.7))
-    assert x_label == 'Solar-X (arcsec)' and equal and not reverse
+    assert x_label == 'Solar-X (arcsec)' and equal and order == slice(None)
     left, bottom, width, height = _map_rectangle(extent, equal)
     assert width / height == pytest.approx(1 / MAX_MAP_RATIO)
+
+
+def test_sit_and_stare_leaves_out_exposures_not_taken():
+    cube = FakeColumnCube(columns=5)
+    cube.meta['date_obs'] = np.array(['2016-04-07T15:00:00', '2016-04-07T15:01:00', '2016-04-07T15:02:00',
+                                      '2016-04-16T23:18:01', '2016-04-16T23:18:01'])
+    cube.meta['duration'] = np.array([30.0, 30.0, 30.0, 0.0, 0.0])
+    extent, x_label, y_label, order, equal = _axes(cube)
+    assert list(order) == [0, 1, 2]
+    assert extent[:2] == pytest.approx((-0.5, 2.5))
+    assert x_label.startswith('Time') and not equal
+
+
+def test_sit_and_stare_running_backwards_is_put_in_time_order():
+    cube = FakeColumnCube(columns=3)
+    cube.meta['date_obs'] = np.array(['2016-04-07T15:02:00', '2016-04-07T15:01:00', '2016-04-07T15:00:00'])
+    assert list(_axes(cube)[3]) == [2, 1, 0]
 
 
 def test_full_ccd_windows():
@@ -502,7 +519,7 @@ def test_full_ccd_window_uses_uncalibrated_rates_in_time_order(tmp_path, monkeyp
     monkeypatch.setattr(thumbnails.eispac, 'read_wininfo', lambda data_file: wininfo)
     monkeypatch.setattr(thumbnails, '_read_cube', read)
     monkeypatch.setattr(thumbnails, 'cube_arrays', lambda cube: (wave, cube.data, np.ones_like(cube.data)))
-    monkeypatch.setattr(thumbnails, '_axes', lambda cube: ((0, 1, 0, 1), 'x', 'y', True, False))
+    monkeypatch.setattr(thumbnails, '_axes', lambda cube: ((0, 1, 0, 1), 'x', 'y', slice(None, None, -1), False))
     monkeypatch.setattr(thumbnails, 'render_full_ccd', draw)
     options = {'min_peak_snr': 3.0, 'min_good_fraction': 0.5, 'nonpositive': 'darkest'}
     record = thumbnails._raster_thumbnails('eis_20170407_000335.data.h5', str(tmp_path), 'del_zanna_2025', None, 300.0,
