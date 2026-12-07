@@ -460,6 +460,16 @@ def _pixel_axes(cube):
     return (extent[0], extent[1], -0.5, n_y - 0.5), x_label, 'Slit position (pixels)', reverse, False
 
 
+def _log_norm(low, high):
+    """Return a logarithmic colour normalisation from `low` to `high`.
+
+    The scale follows the map's own range, however small, so that a map with
+    little contrast still uses the whole colour map. A map with one value gets
+    a factor of 2, so that the scale is defined.
+    """
+    return mcolor.LogNorm(vmin=low, vmax=high if high > low else 2.0 * low)
+
+
 def _scale(image, measurement):
     """Return the colour map, normalisation, label and colour bar extension of a thumbnail."""
     values = image[np.isfinite(image)]
@@ -467,8 +477,7 @@ def _scale(image, measurement):
         positive = values[values > 0]
         low = np.percentile(positive, 5) if positive.size else 1.0
         high = np.percentile(positive, 99.5) if positive.size else 10.0
-        norm = mcolor.LogNorm(vmin=low, vmax=max(high, low * 10.0))
-        return 'gist_heat', norm, 'Intensity (erg cm$^{-2}$ s$^{-1}$ sr$^{-1}$)', 'both'
+        return 'gist_heat', _log_norm(low, high), 'Intensity (erg cm$^{-2}$ s$^{-1}$ sr$^{-1}$)', 'both'
     if measurement == 'vel':
         limit = np.percentile(np.abs(values), 98) if values.size else VELOCITY_SCALE_LIMITS[0]
         limit = float(np.clip(limit, *VELOCITY_SCALE_LIMITS))
@@ -590,7 +599,7 @@ def _detector_norm(image):
     """Return the logarithmic colour normalisation of a detector image."""
     positive = image[np.isfinite(image) & (image > 0)]
     low, high = np.percentile(positive, DETECTOR_PERCENTILES) if positive.size else (1.0, 10.0)
-    return mcolor.LogNorm(vmin=low, vmax=max(high, low * 10.0))
+    return _log_norm(low, high)
 
 
 def _mean_of_good(values, axis):

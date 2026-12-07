@@ -322,6 +322,18 @@ def test_colour_scale_can_ignore_pixels(tmp_path):
     assert path.exists()
 
 
+def test_intensity_scale_follows_a_small_range():
+    image = np.linspace(1000.0, 2000.0, 400).reshape(20, 20)
+    norm = _scale(image, 'int')[1]
+    assert norm.vmin == pytest.approx(np.percentile(image, 5))
+    assert norm.vmax == pytest.approx(np.percentile(image, 99.5))
+
+
+def test_flat_intensity_map_has_a_scale():
+    norm = _scale(np.full((5, 5), 3.0), 'int')[1]
+    assert norm.vmax > norm.vmin
+
+
 def test_all_blank_map_still_renders(tmp_path):
     path = tmp_path / 'b.gif'
     render_thumbnail(np.full((4, 4), np.nan), (0, 1, 0, 1), ('x', 'y'), 't', 's', 'int', str(path))
