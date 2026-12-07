@@ -619,7 +619,7 @@ def _detector_norm(image):
     """Return the logarithmic colour normalisation of a detector image."""
     positive = image[np.isfinite(image) & (image > 0)]
     low, high = np.percentile(positive, DETECTOR_PERCENTILES) if positive.size else (1.0, 10.0)
-    return _log_norm(low, high)
+    return mcolor.LogNorm(vmin=low, vmax=max(high, low * 10.0))
 
 
 def _mean_of_good(values, axis):
