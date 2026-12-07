@@ -520,6 +520,12 @@ def _apply_nonpositive(image, norm, nonpositive):
     return np.where(np.isfinite(image) & (image <= 0), 0.5 * norm.vmin, image)
 
 
+def _centre_tick(axes, extent):
+    """Give a narrow map one X tick, at its centre, labelled to 0.1."""
+    centre = 0.5 * (extent[0] + extent[1])
+    axes.set_xticks([centre], [f'{centre:.1f}'])
+
+
 def _add_version_note(figure):
     """Write the versions of the software in the corner of a thumbnail."""
     figure.text(0.995, 0.005, f"eismaps {version('eismaps')}, eispac {version('eispac')}",
@@ -586,7 +592,7 @@ def render_thumbnail(image, extent, labels, title, subtitle, measurement, path, 
                         interpolation='nearest')
     figure.colorbar(shown, cax=bar, label=label, extend=extend)
     if width < MIN_LABELLED_MAP_WIDTH:
-        axes.set_xticks([0.5 * (extent[0] + extent[1])])
+        _centre_tick(axes, extent)
     axes.set_xlabel(labels[0])
     axes.set_ylabel(labels[1])
     figure.suptitle(f'{title}\n{subtitle}', fontsize=11)
@@ -665,7 +671,7 @@ def render_full_ccd(rate, wavelength, extent, labels, title, subtitle, path, equ
         rectangle = _map_rectangle(extent, equal, FULL_CCD_MAP_PANEL)
         axes = show(window_sum, _scale(window_sum, 'int')[1], rectangle, extent, bar_unit)
         if rectangle[2] < MIN_LABELLED_MAP_WIDTH:
-            axes.set_xticks([0.5 * (extent[0] + extent[1])])
+            _centre_tick(axes, extent)
         else:
             axes.xaxis.set_major_locator(MaxNLocator(nbins=3))
         axes.set_xlabel(labels[0], labelpad=1)

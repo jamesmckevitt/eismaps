@@ -6,13 +6,14 @@ import os
 import h5py
 import numpy as np
 import pytest
+from matplotlib.figure import Figure
 from PIL import Image
 
 import eismaps.thumbnails as thumbnails
 
 from eismaps.thumbnails import (MAP_AREA, _scale, fitted_maps, MAX_MAP_RATIO, _arcsec, _column_zero_point, _map_rectangle,
                                 _one_exposure_copy, _exposure_choice, _exposure_factor, _is_done,
-                                _axes, _count_rates, _detector_norm, _is_full_ccd, _process, _record_path, _slit_width,
+                                _axes, _centre_tick, _count_rates, _detector_norm, _is_full_ccd, _process, _record_path, _slit_width,
                                 _summed_intensity, make_thumbnails, process_raster, render_full_ccd, render_thumbnail, RasterUnavailable, thumbnail_path)
 
 
@@ -332,6 +333,12 @@ def test_intensity_scale_follows_a_small_range():
 def test_flat_intensity_map_has_a_scale():
     norm = _scale(np.full((5, 5), 3.0), 'int')[1]
     assert norm.vmax > norm.vmin
+
+
+def test_narrow_map_tick_is_rounded():
+    axes = Figure().add_subplot()
+    _centre_tick(axes, (200.1, 221.458, 0, 1))
+    assert [label.get_text() for label in axes.get_xticklabels()] == ['210.8']
 
 
 def test_all_blank_map_still_renders(tmp_path):
