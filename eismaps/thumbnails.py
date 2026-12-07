@@ -450,10 +450,24 @@ def _axes(cube):
     return (world_x[0] - half_x, world_x[2] + half_x, bottom, top), 'Solar-X (arcsec)', y_label, every, True
 
 
-def _possible(extent, x_label, y_label):
-    """Return False if an axis in arcsec reaches more than `MAX_POINTING` from Sun centre."""
-    sides = [extent[:2]] * ('arcsec' in x_label) + [extent[2:]] * ('arcsec' in y_label)
-    return all(np.all(np.isfinite(s)) and np.max(np.abs(s)) <= MAX_POINTING for s in sides)
+def _pointing_possible(cube):
+    """Return False if the WCS puts a window more than `MAX_POINTING` from Sun centre.
+
+    The raw WCS values are checked, before any wrapping, as some headers give
+    pointing millions of arcsec off the Sun.
+    """
+    n_y, n_x = cube.data.shape[:2]
+    names = cube.wcs.world_axis_physical_types
+    world = cube.wcs.pixel_to_world_values(np.zeros(3), np.array([0, 1, n_x - 1]), np.array([0, 1, n_y - 1]))
+    for i, name in enumerate(names):
+        if 'lon' in str(name) or 'lat' in str(name):
+            arcsec = np.asarray(world[i], dtype=float) * 3600.0
+            # A longitude just below zero can come back just below 360 degrees.
+            distance = np.minimum(np.abs(arcsec), np.abs(arcsec - 1296000.0))
+            if not np.all(np.isfinite(distance)) or distance.max() > MAX_POINTING:
+                return False
+    return True
+
 
 
 def _pixel_axes(cube):
@@ -805,10 +819,10 @@ def _raster_thumbnails(data_file, output_root, calibration, exposure, reference_
                 cube = _read_cube(source, iwin, exposure)
                 entry['pixel_axes'] = True
             wave, inten, errs = cube_arrays(cube)
-            extent, x_label, y_label, order, equal = _pixel_axes(cube) if source == centred else _axes(cube)
-            if not _possible(extent, x_label, y_label):
-                extent, x_label, y_label, order, equal = _pixel_axes(cube)
+            if source != centred and not _pointing_possible(cube):
                 entry['pixel_axes'] = True
+            pixels = source == centred or entry.get('pixel_axes', False)
+            extent, x_label, y_label, order, equal = _pixel_axes(cube) if pixels else _axes(cube)
             labels = (x_label, y_label)
             heading = f'{title.strip()} [{low:.2f}-{high:.2f} $\\AA$]'
 

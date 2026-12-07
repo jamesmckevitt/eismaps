@@ -526,6 +526,7 @@ def test_full_ccd_window_uses_uncalibrated_rates_in_time_order(tmp_path, monkeyp
     monkeypatch.setattr(thumbnails, '_read_cube', read)
     monkeypatch.setattr(thumbnails, 'cube_arrays', lambda cube: (wave, cube.data, np.ones_like(cube.data)))
     monkeypatch.setattr(thumbnails, '_axes', lambda cube: ((0, 1, 0, 1), 'x', 'y', slice(None, None, -1), False))
+    monkeypatch.setattr(thumbnails, '_pointing_possible', lambda cube: True)
     monkeypatch.setattr(thumbnails, 'render_full_ccd', draw)
     options = {'min_peak_snr': 3.0, 'min_good_fraction': 0.5, 'nonpositive': 'darkest'}
     record = thumbnails._raster_thumbnails('eis_20170407_000335.data.h5', str(tmp_path), 'del_zanna_2025', None, 300.0,
@@ -721,13 +722,6 @@ def test_engineering_level0_file_is_skipped(tmp_path, monkeypatch):
     assert 'engineering' in record['skipped'] and 'error' not in record
 
 
-def test_pointing_far_from_the_sun_is_impossible():
-    assert thumbnails._possible((-60.0, 0.0, -1040.0, -920.0), 'Solar-X (arcsec)', 'Solar-Y (arcsec)')
-    assert not thumbnails._possible((158380.0, 158440.0, -1040.0, -920.0), 'Solar-X (arcsec)', 'Solar-Y (arcsec)')
-    assert not thumbnails._possible((0.0, 60.0, 345700.0, 345850.0), 'Solar-X (arcsec)', 'Solar-Y (arcsec)')
-    assert thumbnails._possible((0.0, 5000.0, -100.0, 100.0), 'Time since first exposure (minutes)', 'Solar-Y (arcsec)')
-
-
 class FarWCS(FakeWCS):
     """Pointing that puts the raster 44 degrees from Sun centre."""
 
@@ -760,3 +754,24 @@ def test_raster_far_from_the_sun_is_drawn_in_pixels(tmp_path, monkeypatch):
     assert record['windows'][0]['pixel_axes'] and 'error' not in record['windows'][0]
     assert drawn['labels'] == ('Raster position (pixels)', 'Slit position (pixels)')
     assert drawn['extent'] == (-0.5, 3.5, -0.5, 511.5)
+
+
+def test_pointing_far_from_the_sun_is_impossible():
+    cube = FakeColumnCube(columns=4)
+    assert thumbnails._pointing_possible(cube)
+    cube.wcs = FarWCS()
+    assert not thumbnails._pointing_possible(cube)
+
+
+class WrappedWCS(FakeWCS):
+    """Pointing just east of Sun centre, given as a longitude just below 360 degrees."""
+
+    def pixel_to_world_values(self, wave, column, row):
+        return np.zeros(3), 360.0 - (36.0 - np.asarray(column)) / 3600, (-1000.0 + np.asarray(row)) / 3600
+
+
+def test_longitude_just_below_360_degrees_is_possible():
+    cube = FakeColumnCube(columns=4)
+    cube.wcs = WrappedWCS()
+    assert thumbnails._pointing_possible(cube)
+
