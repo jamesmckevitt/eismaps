@@ -537,7 +537,8 @@ def _apply_nonpositive(image, norm, nonpositive):
 def _centre_tick(axes, extent):
     """Give a narrow map one X tick, at its centre, labelled to 0.1."""
     centre = 0.5 * (extent[0] + extent[1])
-    axes.set_xticks([centre], [f'{centre:.1f}'])
+    label = f'{centre:.1f}'
+    axes.set_xticks([centre], ['0.0' if float(label) == 0 else label])
 
 
 def _add_version_note(figure):

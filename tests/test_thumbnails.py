@@ -341,6 +341,12 @@ def test_narrow_map_tick_is_rounded():
     assert [label.get_text() for label in axes.get_xticklabels()] == ['210.8']
 
 
+def test_narrow_map_tick_at_zero_has_no_sign():
+    axes = Figure().add_subplot()
+    _centre_tick(axes, (-0.1, 0.02, 0, 1))
+    assert [label.get_text() for label in axes.get_xticklabels()] == ['0.0']
+
+
 def test_all_blank_map_still_renders(tmp_path):
     path = tmp_path / 'b.gif'
     render_thumbnail(np.full((4, 4), np.nan), (0, 1, 0, 1), ('x', 'y'), 't', 's', 'int', str(path))
