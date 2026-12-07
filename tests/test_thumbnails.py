@@ -713,3 +713,44 @@ def test_engineering_level0_file_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp: {'SLIT_ID': '1"', 'SCI_OBJ': 'ENG', 'STUD_ACR': 'regcal074'})
     record = thumbnails.process_raster('20250326_040012', str(tmp_path))
     assert 'engineering' in record['skipped'] and 'error' not in record
+
+
+def test_pointing_far_from_the_sun_is_impossible():
+    assert thumbnails._possible((-60.0, 0.0, -1040.0, -920.0), 'Solar-X (arcsec)', 'Solar-Y (arcsec)')
+    assert not thumbnails._possible((158380.0, 158440.0, -1040.0, -920.0), 'Solar-X (arcsec)', 'Solar-Y (arcsec)')
+    assert not thumbnails._possible((0.0, 60.0, 345700.0, 345850.0), 'Solar-X (arcsec)', 'Solar-Y (arcsec)')
+    assert thumbnails._possible((0.0, 5000.0, -100.0, 100.0), 'Time since first exposure (minutes)', 'Solar-Y (arcsec)')
+
+
+class FarWCS(FakeWCS):
+    """Pointing that puts the raster 44 degrees from Sun centre."""
+
+    def pixel_to_world_values(self, wave, column, row):
+        return np.zeros(3), (158400.0 + 2.0 * np.asarray(column)) / 3600, (-1000.0 + np.asarray(row)) / 3600
+
+
+def test_raster_far_from_the_sun_is_drawn_in_pixels(tmp_path, monkeypatch):
+    wininfo = np.array([(0, 'Fe XII 195.120', 194.8, 195.4)],
+                       dtype=[('iwin', int), ('line_id', 'U32'), ('wvl_min', float), ('wvl_max', float)])
+    cube = FakeColumnCube(columns=4)
+    cube.wcs = FarWCS()
+    cube.meta['mod_index']['obs_type'] = 'scan'
+    cube.data = np.ones((512, 4, 24))
+    cube.meta['duration'] = np.full(4, 30.0)
+    wave = np.tile(194.85 + 0.0223 * np.arange(24), (512, 4, 1))
+    drawn = {}
+
+    def fake_render(image, extent, labels, *args, **kwargs):
+        drawn.update(extent=extent, labels=labels)
+
+    monkeypatch.setattr(thumbnails.eispac, 'read_wininfo', lambda data_file: wininfo)
+    monkeypatch.setattr(thumbnails, '_read_cube', lambda *args, **kwargs: cube)
+    monkeypatch.setattr(thumbnails, 'cube_arrays', lambda c: (wave, c.data, np.ones_like(c.data)))
+    monkeypatch.setattr(thumbnails, 'choose_fit', lambda *args: None)
+    monkeypatch.setattr(thumbnails, 'render_thumbnail', fake_render)
+    options = {'min_peak_snr': 3.0, 'min_good_fraction': 0.5, 'nonpositive': 'darkest'}
+    record = thumbnails._raster_thumbnails('eis_20161214_145824.data.h5', str(tmp_path), 'del_zanna_2025', None, 30.0,
+                                            options, str(tmp_path))
+    assert record['windows'][0]['pixel_axes'] and 'error' not in record['windows'][0]
+    assert drawn['labels'] == ('Raster position (pixels)', 'Slit position (pixels)')
+    assert drawn['extent'] == (-0.5, 3.5, -0.5, 511.5)

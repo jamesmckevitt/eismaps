@@ -89,6 +89,10 @@ MAP_AREA = (0.11, 0.09, 0.70, 0.80)
 # sides. Longer maps are stretched to this ratio, to stay readable.
 MAX_MAP_RATIO = 8.0
 
+# A map further than this from Sun centre, in arcsec, has impossible pointing
+# and is drawn in pixels.
+MAX_POINTING = 3600.0
+
 # Shortest colour bar, as a fraction of the thumbnail height.
 MIN_BAR_HEIGHT = 0.4
 
@@ -446,6 +450,12 @@ def _axes(cube):
     return (world_x[0] - half_x, world_x[2] + half_x, bottom, top), 'Solar-X (arcsec)', y_label, every, True
 
 
+def _possible(extent, x_label, y_label):
+    """Return False if an axis in arcsec reaches more than `MAX_POINTING` from Sun centre."""
+    sides = [extent[:2]] * ('arcsec' in x_label) + [extent[2:]] * ('arcsec' in y_label)
+    return all(np.all(np.isfinite(s)) and np.max(np.abs(s)) <= MAX_POINTING for s in sides)
+
+
 def _pixel_axes(cube):
     """Return the image extent and axis labels of a window in pixels.
 
@@ -795,6 +805,9 @@ def _raster_thumbnails(data_file, output_root, calibration, exposure, reference_
                 entry['pixel_axes'] = True
             wave, inten, errs = cube_arrays(cube)
             extent, x_label, y_label, order, equal = _pixel_axes(cube) if source == centred else _axes(cube)
+            if not _possible(extent, x_label, y_label):
+                extent, x_label, y_label, order, equal = _pixel_axes(cube)
+                entry['pixel_axes'] = True
             labels = (x_label, y_label)
             heading = f'{title.strip()} [{low:.2f}-{high:.2f} $\\AA$]'
 
