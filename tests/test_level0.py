@@ -8,11 +8,11 @@ from eismaps.level0 import CLOCK_WRAP, SATURATED, TICKS_PER_SECOND, read_level0
 
 
 def write_level0(path, counts, durations, n_raster, n_exposures=1, step_x=-2.0, ticks=None, slit='2"', mirror=None,
-                 exp_dur=None):
+                 exp_dur=None, xcen=100.0):
     """Write a one-window level 0 file. `counts` has shape (n_rows, n_y, n_wave)."""
     n_rows, n_y, n_wave = counts.shape
     primary = fits.PrimaryHDU()
-    primary.header.update(NWIN=1, NRASTER=n_raster, NEXP=n_rows, NEXP_PRP=n_exposures, CDELT1=step_x, XCEN=100.0,
+    primary.header.update(NWIN=1, NRASTER=n_raster, NEXP=n_rows, NEXP_PRP=n_exposures, CDELT1=step_x, XCEN=xcen,
                           YCEN=-50.0, FOVX=abs(step_x) * n_raster, FOVY=float(n_y), SLIT_ID=slit)
     columns = [fits.Column(name='Fe XII 195.120', format=f'{n_y * n_wave}I', dim=f'({n_wave},{n_y})',
                            array=counts.astype(np.int16)),
@@ -76,10 +76,11 @@ def test_one_exposure_is_a_strip_as_wide_as_the_slit(tmp_path):
     assert raster.equal
 
 
-def test_rows_must_hold_whole_positions(tmp_path):
-    counts = np.full((5, 3, 4), 500)
+def test_rows_must_match_the_exposures(tmp_path):
+    path = write_level0(tmp_path / 'f.fits', np.full((4, 3, 4), 500), [1_000_000] * 4, n_raster=4)
+    fits.setval(path, 'NEXP', value=6)
     with pytest.raises(ValueError):
-        read_level0(write_level0(tmp_path / 'f.fits.gz', counts, [1_000_000] * 5, n_raster=3, n_exposures=2))
+        read_level0(path)
 
 
 def test_scan_order_comes_from_the_mirror_not_cdelt1(tmp_path):
@@ -97,3 +98,64 @@ def test_exp_dur_is_used_where_mhc_dur_is_missing(tmp_path):
     counts = np.full((2, 3, 4), 500)
     raster = read_level0(write_level0(tmp_path / 'i.fits.gz', counts, [-1, -1], n_raster=2, exp_dur=[200, 200]))
     assert np.allclose(raster.windows[0].rate, 250.0)
+
+
+def test_scan_stopped_part_way_through_its_first_position(tmp_path):
+    # Six of the eight exposures of the first position were taken.
+    counts = np.stack([np.full((3, 4), 100 * (row + 1)) for row in range(6)])
+    durations = [1_000_000 * (row + 1) for row in range(6)]
+    raster = read_level0(write_level0(tmp_path / 'e.fits.gz', counts, durations, n_raster=5, n_exposures=8,
+                                      mirror=[1000] * 6))
+    rate = raster.windows[0].rate
+    assert rate.shape == (3, 1, 4)
+    assert rate[0, 0, 0] == 100.0
+    assert raster.labels == ('Raster position (pixels)', 'Solar-Y (arcsec)')
+    assert raster.extent == (-0.5, 0.5, -51.5, -48.5) and not raster.equal
+
+
+def test_positions_a_stopped_scan_did_not_reach_are_blank(tmp_path):
+    # Three of five positions, stepping west to east, so the blank ones come first.
+    counts = np.stack([np.full((3, 4), 100 * (row + 1)) for row in range(3)])
+    raster = read_level0(write_level0(tmp_path / 'f.fits.gz', counts, [1_000_000] * 3, n_raster=5,
+                                      mirror=[1000, 1004, 1008]))
+    rate = raster.windows[0].rate
+    assert rate.shape == (3, 5, 4)
+    assert np.isnan(rate[0, :2, 0]).all() and rate[0, 2:, 0].tolist() == [300.0, 200.0, 100.0]
+    assert raster.extent == (95.0, 105.0, -51.5, -48.5) and raster.equal
+
+
+def test_sit_and_stare_stopped_part_way_leaves_out_the_last_position(tmp_path):
+    counts = np.full((5, 3, 4), 300)
+    durations = [1_000_000, 3_000_000] * 2 + [1_000_000]
+    ticks = TICKS_PER_SECOND * 60 * np.arange(5)
+    raster = read_level0(write_level0(tmp_path / 'g.fits.gz', counts, durations, n_raster=1, n_exposures=2,
+                                      ticks=ticks, mirror=[1000] * 5))
+    assert raster.windows[0].rate.shape == (3, 2, 4)
+    assert raster.labels[0] == 'Time since first exposure (minutes)'
+    assert raster.extent[:2] == pytest.approx((-1.0, 3.0))
+
+
+def test_unreadable_or_impossible_pointing_gives_pixel_axes(tmp_path):
+    counts = np.full((2, 3, 4), 500)
+    for name, xcen in (('h', 'junk'), ('i', -9891.95)):
+        raster = read_level0(write_level0(tmp_path / f'{name}.fits.gz', counts, [1_000_000] * 2, n_raster=2, xcen=xcen))
+        assert raster.labels == ('Raster position (pixels)', 'Slit position (pixels)')
+        assert raster.extent == (-0.5, 1.5, -0.5, 2.5) and not raster.equal
+
+
+def test_scan_stopped_inside_its_second_position_keeps_its_direction(tmp_path):
+    # The longest exposure, the third, was not taken at the second position.
+    counts = np.stack([np.full((3, 4), 300 * (row + 1)) for row in range(4)])
+    durations = [1_000_000, 2_000_000, 3_000_000, 1_000_000]
+    raster = read_level0(write_level0(tmp_path / 'j.fits.gz', counts, durations, n_raster=2, n_exposures=3,
+                                      mirror=[1000, 1000, 1000, 1004]))
+    rate = raster.windows[0].rate
+    assert rate.shape == (3, 2, 4)
+    assert np.isnan(rate[0, 0, 0]) and rate[0, 1, 0] == 300.0
+    assert raster.extent == (98.0, 102.0, -51.5, -48.5) and raster.equal
+
+
+def test_more_positions_than_the_raster_get_pixel_axes(tmp_path):
+    raster = read_level0(write_level0(tmp_path / 'k.fits.gz', np.full((6, 3, 4), 500), [1_000_000] * 6, n_raster=2))
+    assert raster.windows[0].rate.shape == (3, 6, 4)
+    assert raster.labels[0] == 'Raster position (pixels)' and not raster.equal

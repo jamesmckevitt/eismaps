@@ -44,7 +44,7 @@ from PIL import Image
 from eismaps.archive import RasterUnavailable, fetch_level0, fetch_raster, level0_header, list_rasters
 from eismaps.batched_fit import cube_arrays, fit_cube
 from eismaps.calibration import CALIBRATION_METHODS, calibration_factor
-from eismaps.level0 import read_level0
+from eismaps.level0 import MAX_POINTING, read_level0
 from eismaps.windows import FULL_CCD_PIXELS, choose_fit, parse_title
 
 CC = 2.9979E+5  # speed of light in km/s
@@ -88,10 +88,6 @@ MAP_AREA = (0.11, 0.09, 0.70, 0.80)
 # Maps are drawn with equal arcsec scales in X and Y, up to this ratio of their
 # sides. Longer maps are stretched to this ratio, to stay readable.
 MAX_MAP_RATIO = 8.0
-
-# A map further than this from Sun centre, in arcsec, has impossible pointing
-# and is drawn in pixels.
-MAX_POINTING = 3600.0
 
 # Shortest colour bar, as a fraction of the thumbnail height.
 MIN_BAR_HEIGHT = 0.4

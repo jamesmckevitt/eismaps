@@ -20,6 +20,9 @@ CLOCK_WRAP = 2 ** 32
 # Counts at or above this are saturated (14-bit converter).
 SATURATED = 16383
 
+# A pointing further than this from Sun centre, in arcsec, is impossible.
+MAX_POINTING = 3600.0
+
 
 @dataclass
 class Level0Window:
@@ -85,11 +88,29 @@ def _upper_median(values):
     return float(np.sort(values)[np.size(values) // 2])
 
 
+def _pointing(primary):
+    """Return the pointing centre and field of view in arcsec, or None if unreadable or off the Sun."""
+    try:
+        values = [float(primary[key]) for key in ('XCEN', 'YCEN', 'FOVX', 'FOVY')]
+    except (KeyError, TypeError, ValueError, fits.VerifyError):
+        return None
+    x_centre, y_centre, width, height = values
+    edges = [x_centre - 0.5 * width, x_centre + 0.5 * width, y_centre - 0.5 * height, y_centre + 0.5 * height]
+    if not np.all(np.isfinite(edges)) or np.max(np.abs(edges)) > MAX_POINTING:
+        return None
+    return x_centre, y_centre, width, height
+
+
 def read_level0(path):
     """Read a level 0 file.
 
     For several exposures per position, the longest is used. Maps use the
-    pointing in the header.
+    pointing in the header. An observation stopped early can end part way
+    through a position or before its last position. Exposures not taken
+    are missing, and positions not reached are blank in a scan and left out
+    of a sit-and-stare observation. Pixel axes are used where the pointing
+    is unreadable, off the Sun, or where the position of the only column
+    of a stopped scan is unknown.
 
     Parameters
     ----------
@@ -110,58 +131,83 @@ def read_level0(path):
         n_raster = int(primary['NRASTER'])
         n_exposures = int(primary.get('NEXP_PRP') or 1)
         n_rows = len(table.data)
-        if n_rows != int(primary.get('NEXP', n_rows)) or n_rows % n_exposures:
-            raise ValueError(f'{n_rows} rows for {primary.get("NEXP")} exposures, {n_exposures} per position')
-        n_positions = n_rows // n_exposures
+        if n_rows != int(primary.get('NEXP', n_rows)):
+            raise ValueError(f'{n_rows} rows for {primary.get("NEXP")} exposures')
+        n_positions = -(-n_rows // n_exposures)
 
         # MHC_DUR is in microseconds. Where it is missing, EXP_DUR is used, in 10 ms.
-        duration = _column(table, 'mhc_dur') / 1e6
+        # Exposures not taken get no duration.
+        duration = np.zeros(n_positions * n_exposures)
+        duration[:n_rows] = _column(table, 'mhc_dur') / 1e6
         names = {n.lower() for n in table.columns.names}
         if 'exp_dur' in names:
-            duration = np.where(duration > 0, duration, _column(table, 'exp_dur') / 100)
+            duration[:n_rows] = np.where(duration[:n_rows] > 0, duration[:n_rows], _column(table, 'exp_dur') / 100)
         duration = duration.reshape(n_positions, n_exposures)
         medians = [_upper_median(d[d > 0]) if (d > 0).any() else 0.0 for d in duration.T]
         exposure = int(np.argmax(medians))
-        rows = np.arange(n_rows).reshape(n_positions, n_exposures)[:, exposure]
-        seconds = duration[:, exposure]
+        rows = np.arange(n_positions * n_exposures).reshape(n_positions, n_exposures)[:, exposure]
+        if n_raster == 1 and n_positions > 1:
+            # Times of the exposures not taken are unknown.
+            rows = rows[rows < n_rows]
+        reached = rows < n_rows
+        read = np.minimum(rows, n_rows - 1)
+        seconds = np.where(reached, duration.ravel()[rows], 0.0)
         per_second = np.where(seconds > 0, 1.0 / np.where(seconds > 0, seconds, 1.0), np.nan)
 
         step_x = float(primary.get('CDELT1') or 0.0)
         # The fine mirror position grows as a scan steps from west to east, so
         # such scans are reversed to run east to west. The sign of CDELT1 does
         # not say this in early files.
-        mirror = _column(table, 'fmirr')[rows]
-        order = slice(None, None, -1) if n_raster > 1 and mirror[-1] > mirror[0] else slice(None)
+        # Every position reached has its first exposure, which gives its mirror position.
+        mirror = _column(table, 'fmirr')[np.arange(n_positions) * n_exposures]
+        known = mirror.size > 1
+        order = slice(None, None, -1) if n_raster > 1 and known and mirror[-1] > mirror[0] else slice(None)
+        # Positions not reached in a scan are blank, unless where the scan
+        # started is unknown, as for a single column.
+        blank = n_raster - rows.size if n_raster > rows.size and known else 0
 
         windows = []
         header = table.header
         for iwin in range(int(primary['NWIN'])):
-            counts = np.asarray(table.data.field(iwin), dtype=float)[rows]
+            counts = np.asarray(table.data.field(iwin)[read], dtype=float)
             counts = np.where((counts > 0) & (counts < SATURATED), counts, np.nan)
-            rate = (counts * per_second[:, None, None]).transpose(1, 0, 2)[:, order]
+            rate = counts * per_second[:, None, None]
+            if blank:
+                rate = np.concatenate([rate, np.full((blank, *rate.shape[1:]), np.nan)])
+            rate = rate.transpose(1, 0, 2)[:, order]
             low = float(header[f'TWMIN{iwin + 1}'])
             step = _first_number(header[f'TDELT{iwin + 1}'])
             wavelength = low + step * np.arange(rate.shape[-1])
             windows.append(Level0Window(table.columns.names[iwin], low, float(header[f'TWMAX{iwin + 1}']),
                                         wavelength, rate))
 
-        x_centre, y_centre = float(primary['XCEN']), float(primary['YCEN'])
-        height = float(primary['FOVY'])
-        bottom, top = y_centre - 0.5 * height, y_centre + 0.5 * height
+        n_y, n_x = windows[0].rate.shape[:2] if windows else (0, 0)
+        pointing = _pointing(primary)
         slit = str(primary.get('SLIT_ID', '')).strip()
-        if n_raster > 1:
-            width = float(primary['FOVX'])
+        if pointing is not None:
+            x_centre, y_centre, width, height = pointing
+            bottom, top = y_centre - 0.5 * height, y_centre + 0.5 * height
+            y_label = 'Solar-Y (arcsec)'
+        else:
+            bottom, top, y_label = -0.5, n_y - 0.5, 'Slit position (pixels)'
+        if n_raster > 1 and (pointing is None or n_x != n_raster):
+            extent = (-0.5, n_x - 0.5, bottom, top)
+            labels, equal = ('Raster position (pixels)', y_label), False
+        elif n_raster > 1:
             extent = (x_centre - 0.5 * width, x_centre + 0.5 * width, bottom, top)
-            labels, equal = ('Solar-X (arcsec)', 'Solar-Y (arcsec)'), True
-        elif n_positions == 1:
-            width = _first_number(slit) if re.match(r'\s*\d', slit) else abs(step_x)
-            extent = (x_centre - 0.5 * width, x_centre + 0.5 * width, bottom, top)
-            labels, equal = ('Solar-X (arcsec)', 'Solar-Y (arcsec)'), True
+            labels, equal = ('Solar-X (arcsec)', y_label), True
+        elif n_x == 1 and pointing is not None:
+            strip = _first_number(slit) if re.match(r'\s*\d', slit) else abs(step_x)
+            extent = (x_centre - 0.5 * strip, x_centre + 0.5 * strip, bottom, top)
+            labels, equal = ('Solar-X (arcsec)', y_label), True
+        elif n_x == 1:
+            extent = (-0.5, 0.5, bottom, top)
+            labels, equal = ('Raster position (pixels)', y_label), False
         else:
             ticks = _column(table, 'ti_1')[rows]
             minutes = ((ticks - ticks[0]) % CLOCK_WRAP) / TICKS_PER_SECOND / 60.0
             span = float(minutes.max())
             half = 0.5 * span / (minutes.size - 1) if span > 0 else 0.5
             extent = (-half, span + half, bottom, top)
-            labels, equal = ('Time since first exposure (minutes)', 'Solar-Y (arcsec)'), False
+            labels, equal = ('Time since first exposure (minutes)', y_label), False
     return Level0Raster(windows, extent, labels, equal, slit)
