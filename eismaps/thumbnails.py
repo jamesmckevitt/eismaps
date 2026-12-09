@@ -92,6 +92,9 @@ MAX_MAP_RATIO = 8.0
 # A full turn in arcsec.
 TURN = 1296000.0
 
+# A time in the leap second at the end of a UTC day, such as 23:59:60.465.
+LEAP_SECOND = re.compile(rb'(\d\d:\d\d:)60((?:\.\d*)?)')
+
 # Shortest colour bar, as a fraction of the thumbnail height.
 MIN_BAR_HEIGHT = 0.4
 
@@ -235,23 +238,41 @@ def _ascii_text(values):
     return np.where(raw > 127, ord('?'), raw).astype(np.uint8).view(flat.dtype).reshape(np.shape(values))
 
 
+def _leap_text(values):
+    """Return fixed-length byte strings with leap-second times moved to 59.999..., or None if there are none.
+
+    The time keeps its number of digits, and moves by less than one second.
+    """
+    flat = np.array(values).reshape(-1)
+    if not any(LEAP_SECOND.search(value) for value in flat):
+        return None
+    mended = [LEAP_SECOND.sub(lambda m: m.group(1) + b'59' + re.sub(rb'\d', b'9', m.group(2)), value) for value in flat]
+    return np.array(mended, dtype=flat.dtype).reshape(np.shape(values))
+
+
 def _readable_copy(data_file, directory):
     """Return a file to read a raster whose header EISPAC cannot read, or None if not needed.
 
-    Two header faults are mended in a copy. Some early sit-and-stare headers
-    give an X step of zero, which EISPAC divides by. The slit width is used
-    as the step, as X is drawn as time for these, or for one exposure as a
-    strip one slit wide. EISPAC also decodes the header text as ASCII, so
-    any other byte in it, as in a few study acronyms, is replaced by '?'.
+    Three header faults are mended in a copy. Some early sit-and-stare
+    headers give an X step of zero, which EISPAC divides by. The slit width
+    is used as the step, as X is drawn as time for these, or for one
+    exposure as a strip one slit wide. EISPAC decodes the header text as
+    ASCII, so any other byte in it, as in a few study acronyms, is replaced
+    by '?'. It also reads times with numpy, which has no leap seconds, so a
+    time in one, such as 23:59:60.465, is moved to 23:59:59.999.
     """
     head_file = re.sub(r'\.data\.h5$', '.head.h5', data_file)
     changes = {}
 
     def mend_text(name, obj):
         if isinstance(obj, h5py.Dataset) and obj.dtype.kind == 'S':
-            mended = _ascii_text(obj[()])
-            if mended is not None:
-                changes[name] = mended
+            text = obj[()]
+            ascii = _ascii_text(text)
+            text = text if ascii is None else ascii
+            # Leap seconds can only be in the times, whose names start with date.
+            leap = _leap_text(text) if name.rsplit('/', 1)[-1].lower().startswith('date') else None
+            if ascii is not None or leap is not None:
+                changes[name] = text if leap is None else leap
 
     try:
         with h5py.File(head_file, 'r') as head:

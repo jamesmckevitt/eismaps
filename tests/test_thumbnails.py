@@ -862,3 +862,29 @@ def test_header_text_is_mended_without_the_step_fields(tmp_path):
     with h5py.File(path, 'r') as f:
         assert f['index/ll_acr'][()] == b'test_qs?'
         assert f['wininfo/win00/line_id'][:].tolist() == [b'Fe XII?', b'Fe XIII']
+
+
+def test_leap_second_times_are_moved_into_the_previous_second(tmp_path):
+    with h5py.File(tmp_path / 'eis_20120630_223116.data.h5', 'w') as f:
+        f['x'] = [1]
+    with h5py.File(tmp_path / 'eis_20120630_223116.head.h5', 'w') as f:
+        f['times/date_obs'] = np.array([b'2012-06-30T23:59:59.465', b'2012-06-30T23:59:60.465',
+                                        b'2012-07-01T00:00:00.465'], dtype='S23')
+        f['index/date_end'] = np.array([b'2012-06-30T23:59:60'], dtype='S19')
+    path = thumbnails._readable_copy(str(tmp_path / 'eis_20120630_223116.data.h5'), str(tmp_path / 'copy'))
+    with h5py.File(path, 'r') as f:
+        assert f['times/date_obs'][:].tolist() == [b'2012-06-30T23:59:59.465', b'2012-06-30T23:59:59.999',
+                                                   b'2012-07-01T00:00:00.465']
+        assert f['index/date_end'][0] == b'2012-06-30T23:59:59'
+
+
+def test_leap_second_is_mended_only_in_times(tmp_path):
+    with h5py.File(tmp_path / 'eis_20120630_223116.data.h5', 'w') as f:
+        f['x'] = [1]
+    with h5py.File(tmp_path / 'eis_20120630_223116.head.h5', 'w') as f:
+        f['index/date_obs'] = np.array([b'2012-06-30 23:59:60.465'], dtype='S23')
+        f['index/obstitle'] = np.array([b'Run T10:20:60 \xa7'], dtype='S15')
+    path = thumbnails._readable_copy(str(tmp_path / 'eis_20120630_223116.data.h5'), str(tmp_path / 'copy'))
+    with h5py.File(path, 'r') as f:
+        assert f['index/date_obs'][0] == b'2012-06-30 23:59:59.999'
+        assert f['index/obstitle'][0] == b'Run T10:20:60 ?'
