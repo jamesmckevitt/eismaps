@@ -226,25 +226,47 @@ def _header_copy(data_file, directory, changes):
     return head
 
 
-def _x_step_copy(data_file, directory):
-    """Return a file to read a sit-and-stare raster whose header gives no X step, or None if not needed.
+def _ascii_text(values):
+    """Return fixed-length byte strings with bytes outside ASCII replaced by '?', or None if there are none."""
+    flat = np.array(values).reshape(-1)
+    raw = flat.view(np.uint8)
+    if not (raw > 127).any():
+        return None
+    return np.where(raw > 127, ord('?'), raw).astype(np.uint8).view(flat.dtype).reshape(np.shape(values))
 
-    EISPAC divides by the X step, which is zero in some early sit-and-stare
-    headers. A copy of the header with the slit width as the step reads
-    correctly. X is drawn as time for these, or for one exposure as a strip
-    one slit wide, so the slit width is the step to use.
+
+def _readable_copy(data_file, directory):
+    """Return a file to read a raster whose header EISPAC cannot read, or None if not needed.
+
+    Two header faults are mended in a copy. Some early sit-and-stare headers
+    give an X step of zero, which EISPAC divides by. The slit width is used
+    as the step, as X is drawn as time for these, or for one exposure as a
+    strip one slit wide. EISPAC also decodes the header text as ASCII, so
+    any other byte in it, as in a few study acronyms, is replaced by '?'.
     """
     head_file = re.sub(r'\.data\.h5$', '.head.h5', data_file)
+    changes = {}
+
+    def mend_text(name, obj):
+        if isinstance(obj, h5py.Dataset) and obj.dtype.kind == 'S':
+            mended = _ascii_text(obj[()])
+            if mended is not None:
+                changes[name] = mended
+
     try:
         with h5py.File(head_file, 'r') as head:
-            step = float(np.ravel(head['pointing/x_scale'])[0])
-            n_raster = int(np.ravel(head['index/nraster'])[0])
-            slit = _slit_number(np.ravel(head['index/slit_id'])[0])
-    except (KeyError, IndexError, OSError, ValueError):
+            head.visititems(mend_text)
+            try:
+                step = float(np.ravel(head['pointing/x_scale'])[0])
+                n_raster = int(np.ravel(head['index/nraster'])[0])
+                slit = _slit_number(np.ravel(head['index/slit_id'])[0])
+            except (KeyError, IndexError, ValueError):
+                step = None
+            if step == 0 and n_raster == 1 and slit is not None:
+                changes['pointing/x_scale'] = slit
+    except OSError:
         return None
-    if step != 0 or n_raster != 1 or slit is None:
-        return None
-    return _header_copy(data_file, directory, {'pointing/x_scale': slit})
+    return _header_copy(data_file, directory, changes) if changes else None
 
 
 def _one_exposure_copy(data_file, directory):
@@ -817,7 +839,7 @@ def make_thumbnails(data_file, output_root, calibration='del_zanna_2025', min_pe
     with tempfile.TemporaryDirectory() as temporary:
         if single_position:
             data_file = _one_exposure_copy(data_file, temporary)
-        data_file = _x_step_copy(data_file, os.path.join(temporary, 'x_step')) or data_file
+        data_file = _readable_copy(data_file, os.path.join(temporary, 'readable')) or data_file
         return _raster_thumbnails(data_file, output_root, calibration, exposure, reference_exposure, options,
                                   temporary)
 

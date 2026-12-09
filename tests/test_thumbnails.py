@@ -824,15 +824,41 @@ def test_sit_and_stare_with_no_x_step_is_read_with_the_slit_width(tmp_path):
             f['index/slit_id'] = [b'2"      ']
         return str(data)
 
-    path = thumbnails._x_step_copy(raster('20061130_123046', 1, 0.0), str(tmp_path / 'copy'))
+    path = thumbnails._readable_copy(raster('20061130_123046', 1, 0.0), str(tmp_path / 'copy'))
     with h5py.File(path, 'r') as f:
         assert f['pointing/x_scale'][0] == 2.0
-    assert thumbnails._x_step_copy(raster('20061130_105431', 1, 1.0), str(tmp_path / 'b')) is None
-    assert thumbnails._x_step_copy(raster('20061130_090000', 30, 0.0), str(tmp_path / 'c')) is None
+    assert thumbnails._readable_copy(raster('20061130_105431', 1, 1.0), str(tmp_path / 'b')) is None
+    assert thumbnails._readable_copy(raster('20061130_090000', 30, 0.0), str(tmp_path / 'c')) is None
 
 
-def test_header_without_slit_needs_no_x_step_copy(tmp_path):
+def test_header_without_slit_needs_no_copy(tmp_path):
     with h5py.File(tmp_path / 'eis_20061130_123046.head.h5', 'w') as f:
         f['pointing/x_scale'] = [0.0]
         f['index/nraster'] = [1]
-    assert thumbnails._x_step_copy(str(tmp_path / 'eis_20061130_123046.data.h5'), str(tmp_path / 'copy')) is None
+    assert thumbnails._readable_copy(str(tmp_path / 'eis_20061130_123046.data.h5'), str(tmp_path / 'copy')) is None
+
+
+def test_bytes_outside_ascii_in_the_index_are_replaced(tmp_path):
+    with h5py.File(tmp_path / 'eis_20081219_020026.data.h5', 'w') as f:
+        f['x'] = [1]
+    with h5py.File(tmp_path / 'eis_20081219_020026.head.h5', 'w') as f:
+        f['pointing/x_scale'] = [2.0]
+        f['index/nraster'] = [30]
+        f['index/slit_id'] = [b'2"      ']
+        f['index/ll_acr'] = np.array([b'test_qs\xa7'], dtype='S8')
+    path = thumbnails._readable_copy(str(tmp_path / 'eis_20081219_020026.data.h5'), str(tmp_path / 'copy'))
+    with h5py.File(path, 'r') as f:
+        assert f['index/ll_acr'][0] == b'test_qs?'
+        assert f['pointing/x_scale'][0] == 2.0
+
+
+def test_header_text_is_mended_without_the_step_fields(tmp_path):
+    with h5py.File(tmp_path / 'eis_20081219_020026.data.h5', 'w') as f:
+        f['x'] = [1]
+    with h5py.File(tmp_path / 'eis_20081219_020026.head.h5', 'w') as f:
+        f['index/ll_acr'] = np.array(b'test_qs\xa7', dtype='S8')
+        f['wininfo/win00/line_id'] = np.array([b'Fe XII\xa7', b'Fe XIII'], dtype='S8')
+    path = thumbnails._readable_copy(str(tmp_path / 'eis_20081219_020026.data.h5'), str(tmp_path / 'copy'))
+    with h5py.File(path, 'r') as f:
+        assert f['index/ll_acr'][()] == b'test_qs?'
+        assert f['wininfo/win00/line_id'][:].tolist() == [b'Fe XII?', b'Fe XIII']
