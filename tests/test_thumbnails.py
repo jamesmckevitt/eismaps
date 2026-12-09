@@ -811,3 +811,28 @@ def test_latitude_does_not_wrap():
     cube = FakeColumnCube(columns=4)
     cube.wcs = LatitudeWCS()
     assert not thumbnails._pointing_possible(cube)
+
+
+def test_sit_and_stare_with_no_x_step_is_read_with_the_slit_width(tmp_path):
+    def raster(name, n_raster, step):
+        data = tmp_path / f'eis_{name}.data.h5'
+        with h5py.File(data, 'w') as f:
+            f['x'] = [1]
+        with h5py.File(tmp_path / f'eis_{name}.head.h5', 'w') as f:
+            f['pointing/x_scale'] = [step]
+            f['index/nraster'] = [n_raster]
+            f['index/slit_id'] = [b'2"      ']
+        return str(data)
+
+    path = thumbnails._x_step_copy(raster('20061130_123046', 1, 0.0), str(tmp_path / 'copy'))
+    with h5py.File(path, 'r') as f:
+        assert f['pointing/x_scale'][0] == 2.0
+    assert thumbnails._x_step_copy(raster('20061130_105431', 1, 1.0), str(tmp_path / 'b')) is None
+    assert thumbnails._x_step_copy(raster('20061130_090000', 30, 0.0), str(tmp_path / 'c')) is None
+
+
+def test_header_without_slit_needs_no_x_step_copy(tmp_path):
+    with h5py.File(tmp_path / 'eis_20061130_123046.head.h5', 'w') as f:
+        f['pointing/x_scale'] = [0.0]
+        f['index/nraster'] = [1]
+    assert thumbnails._x_step_copy(str(tmp_path / 'eis_20061130_123046.data.h5'), str(tmp_path / 'copy')) is None

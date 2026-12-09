@@ -226,6 +226,27 @@ def _header_copy(data_file, directory, changes):
     return head
 
 
+def _x_step_copy(data_file, directory):
+    """Return a file to read a sit-and-stare raster whose header gives no X step, or None if not needed.
+
+    EISPAC divides by the X step, which is zero in some early sit-and-stare
+    headers. A copy of the header with the slit width as the step reads
+    correctly. X is drawn as time for these, or for one exposure as a strip
+    one slit wide, so the slit width is the step to use.
+    """
+    head_file = re.sub(r'\.data\.h5$', '.head.h5', data_file)
+    try:
+        with h5py.File(head_file, 'r') as head:
+            step = float(np.ravel(head['pointing/x_scale'])[0])
+            n_raster = int(np.ravel(head['index/nraster'])[0])
+            slit = _slit_number(np.ravel(head['index/slit_id'])[0])
+    except (KeyError, IndexError, OSError, ValueError):
+        return None
+    if step != 0 or n_raster != 1 or slit is None:
+        return None
+    return _header_copy(data_file, directory, {'pointing/x_scale': slit})
+
+
 def _one_exposure_copy(data_file, directory):
     """Return a file to read a raster with several exposures at a single position.
 
@@ -395,10 +416,17 @@ def _arcsec(degrees):
     return (np.asarray(degrees) * 3600.0 + 0.5 * TURN) % TURN - 0.5 * TURN
 
 
+def _slit_number(slit_id):
+    """Return the slit width in arcsec from a slit ID such as '2"', or None if it gives none."""
+    if isinstance(slit_id, bytes):
+        slit_id = slit_id.decode(errors='replace')
+    match = re.match(r'\s*(\d+(?:\.\d+)?)', str(slit_id))
+    return float(match.group(1)) if match else None
+
+
 def _slit_width(cube):
     """Return the slit width in arcsec, or None if the header does not give it."""
-    match = re.match(r'\s*(\d+(?:\.\d+)?)', str(cube.meta['mod_index'].get('slit_id', '')))
-    return float(match.group(1)) if match else None
+    return _slit_number(cube.meta['mod_index'].get('slit_id', ''))
 
 
 def _axes(cube):
@@ -789,6 +817,7 @@ def make_thumbnails(data_file, output_root, calibration='del_zanna_2025', min_pe
     with tempfile.TemporaryDirectory() as temporary:
         if single_position:
             data_file = _one_exposure_copy(data_file, temporary)
+        data_file = _x_step_copy(data_file, os.path.join(temporary, 'x_step')) or data_file
         return _raster_thumbnails(data_file, output_root, calibration, exposure, reference_exposure, options,
                                   temporary)
 
