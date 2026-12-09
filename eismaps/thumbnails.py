@@ -89,6 +89,9 @@ MAP_AREA = (0.11, 0.09, 0.70, 0.80)
 # sides. Longer maps are stretched to this ratio, to stay readable.
 MAX_MAP_RATIO = 8.0
 
+# A full turn in arcsec.
+TURN = 1296000.0
+
 # Shortest colour bar, as a fraction of the thumbnail height.
 MIN_BAR_HEIGHT = 0.4
 
@@ -389,7 +392,7 @@ def fitted_maps(fit_res, component, min_peak_snr=MIN_PEAK_SNR):
 
 def _arcsec(degrees):
     """Return angles in degrees as arcsec from -180 to 180 degrees, as the WCS can wrap them."""
-    return (np.asarray(degrees) * 3600.0 + 648000.0) % 1296000.0 - 648000.0
+    return (np.asarray(degrees) * 3600.0 + 0.5 * TURN) % TURN - 0.5 * TURN
 
 
 def _slit_width(cube):
@@ -456,14 +459,17 @@ def _pointing_possible(cube):
     names = cube.wcs.world_axis_physical_types
     world = cube.wcs.pixel_to_world_values(np.zeros(3), np.array([0, 1, n_x - 1]), np.array([0, 1, n_y - 1]))
     for i, name in enumerate(names):
-        if 'lon' in str(name) or 'lat' in str(name):
-            arcsec = np.asarray(world[i], dtype=float) * 3600.0
-            # A longitude just below zero can come back just below 360 degrees.
-            distance = np.minimum(np.abs(arcsec), np.abs(arcsec - 1296000.0))
-            if not np.all(np.isfinite(distance)) or distance.max() > MAX_POINTING:
-                return False
+        arcsec = np.asarray(world[i], dtype=float) * 3600.0
+        if 'lon' in str(name):
+            # A longitude near zero can come back near 360 or -360 degrees.
+            distance = np.minimum.reduce([np.abs(arcsec), np.abs(arcsec - TURN), np.abs(arcsec + TURN)])
+        elif 'lat' in str(name):
+            distance = np.abs(arcsec)
+        else:
+            continue
+        if not np.all(np.isfinite(distance)) or distance.max() > MAX_POINTING:
+            return False
     return True
-
 
 
 def _pixel_axes(cube):

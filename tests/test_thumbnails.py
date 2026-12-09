@@ -775,3 +775,29 @@ def test_longitude_just_below_360_degrees_is_possible():
     cube.wcs = WrappedWCS()
     assert thumbnails._pointing_possible(cube)
 
+
+class CrossingWCS(FakeWCS):
+    """A raster crossing Sun centre, whose west columns come back near -360 degrees."""
+
+    def pixel_to_world_values(self, wave, column, row):
+        arcsec = -11.0 + 3.0 * np.asarray(column)
+        return np.zeros(3), np.where(arcsec > 0, arcsec - 1296000.0, arcsec) / 3600, (65.0 + np.asarray(row)) / 3600
+
+
+def test_raster_crossing_sun_centre_is_possible():
+    cube = FakeColumnCube(columns=87)
+    cube.wcs = CrossingWCS()
+    assert thumbnails._pointing_possible(cube)
+
+
+class LatitudeWCS(FakeWCS):
+    """A latitude near -360 degrees, which cannot be a real pointing."""
+
+    def pixel_to_world_values(self, wave, column, row):
+        return np.zeros(3), np.asarray(column) / 3600, -359.99 + np.asarray(row) / 3600
+
+
+def test_latitude_does_not_wrap():
+    cube = FakeColumnCube(columns=4)
+    cube.wcs = LatitudeWCS()
+    assert not thumbnails._pointing_possible(cube)
