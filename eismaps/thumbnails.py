@@ -941,9 +941,13 @@ def _level0_skip(header, reason):
     """Return why a level 0 file gets no thumbnails, or None if it gets them.
 
     Engineering observations, such as darks and flat fields, are skipped, as
-    they are not in the level 1 archive either.
+    they are not in the level 1 archive either. They have ENG among the
+    objectives in SCI_OBJ, or, in early files, a blank SCI_OBJ and the
+    TARGET Engineering.
     """
-    if str(header.get('SCI_OBJ', '')).strip().upper() == 'ENG':
+    objectives = [part.strip().upper() for part in str(header.get('SCI_OBJ', '')).replace('&', '').split(',')]
+    target = str(header.get('TARGET', '')).strip().upper()
+    if 'ENG' in objectives or (objectives == [''] and target == 'ENGINEERING'):
         study = str(header.get('STUD_ACR', '')).strip()
         return f'{reason}, and the level 0 file is an engineering observation' + (f' ({study})' if study else '')
     slit = str(header.get('SLIT_ID', '')).strip()

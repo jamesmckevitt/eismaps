@@ -776,6 +776,16 @@ def test_longitude_just_below_360_degrees_is_possible():
     assert thumbnails._pointing_possible(cube)
 
 
+def test_engineering_level0_files_are_found_from_the_header():
+    def skip(**header):
+        return thumbnails._level0_skip({'SLIT_ID': '1"', **header}, 'No level 1 file')
+
+    assert 'engineering' in skip(SCI_OBJ='', TARGET='Engineering ', STUD_ACR='regcal071')
+    assert 'engineering' in skip(SCI_OBJ='ENG,LMB &', TARGET='Quiet Sun')
+    assert skip(SCI_OBJ='QS,LMB &', TARGET='Engineering') is None
+    assert skip(SCI_OBJ='', TARGET='Quiet Sun') is None
+
+
 class CrossingWCS(FakeWCS):
     """A raster crossing Sun centre, whose west columns come back near -360 degrees."""
 
