@@ -1054,7 +1054,7 @@ def _is_level0_file(path):
 
 def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='del_zanna_2025',
                    min_peak_snr=MIN_PEAK_SNR, min_good_fraction=MIN_GOOD_FRACTION, nonpositive=NONPOSITIVE,
-                   level1_dir=None, level0_dir=None):
+                   level1_dir=None, level0_dir=None, overwrite=False):
     """Fetch a raster if needed, make its thumbnails and write its record.
 
     Parameters
@@ -1074,6 +1074,9 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
     level1_dir, level0_dir : str, optional
         Local copies of the MSSL mirror and the level 0 archive, as for
         :func:`eismaps.archive.list_rasters`.
+    overwrite : bool, default=False
+        Make level 0 thumbnails again even when there is still no level 1
+        file. Otherwise those already made are kept.
 
     Returns
     -------
@@ -1087,6 +1090,7 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
     started = time.perf_counter()
     local = os.path.exists(timestamp_or_file)
     timestamp = _timestamp(timestamp_or_file)
+    stored = _stored_record(output_root, timestamp)
     with tempfile.TemporaryDirectory(dir=work_dir) as temporary:
         try:
             if local and _is_level0_file(timestamp_or_file):
@@ -1098,8 +1102,12 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
                 record = make_thumbnails(data_file, output_root, calibration, min_peak_snr, min_good_fraction,
                                          nonpositive)
         except RasterUnavailable as error:
-            record = _level0_record(timestamp, output_root, temporary, str(error), min_good_fraction, nonpositive,
-                                    level0_dir)
+            if not overwrite and _made_from_level0(stored):
+                # Still no level 1 file, so the level 0 thumbnails already made are kept.
+                record = dict(stored)
+            else:
+                record = _level0_record(timestamp, output_root, temporary, str(error), min_good_fraction,
+                                        nonpositive, level0_dir)
         except ConnectionError as error:
             record = {'timestamp': timestamp, 'error': str(error)}
         except Exception:
@@ -1115,6 +1123,21 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
     if path == good and os.path.exists(good + '.error'):
         os.remove(good + '.error')
     return record
+
+
+def _stored_record(output_root, timestamp):
+    """Return a raster's record if it has one, or None."""
+    try:
+        with open(_record_path(output_root, timestamp)) as stored:
+            return json.load(stored)
+    except (OSError, ValueError):
+        return None
+
+
+def _made_from_level0(record):
+    """Return True for a record of thumbnails made from a level 0 file with no errors."""
+    return (record is not None and record.get('level') == 0 and 'error' not in record
+            and not any(_window_failed(w) for w in record.get('windows', [])))
 
 
 def _window_failed(window):
@@ -1135,10 +1158,8 @@ def _is_done(output_root, raster):
     for, as its level 1 file may have arrived since. Slot and engineering
     observations that were skipped stay done.
     """
-    try:
-        with open(_record_path(output_root, _timestamp(raster))) as stored:
-            record = json.load(stored)
-    except (OSError, ValueError):
+    record = _stored_record(output_root, _timestamp(raster))
+    if record is None:
         return False
     return record.get('level') != 0 and not any(_window_failed(w) for w in record['windows'])
 
@@ -1197,7 +1218,7 @@ def main(argv=None):
         rasters = [r for r in rasters if not _is_done(args.output, r)]
 
     jobs = [(r, args.output, args.work, args.calibration, args.min_peak_snr, args.min_good_fraction, args.nonpositive,
-             args.level1_dir, args.level0_dir) for r in rasters]
+             args.level1_dir, args.level0_dir, args.overwrite) for r in rasters]
     with multiprocessing.Pool(args.processes) as pool:
         for record in pool.imap_unordered(_process, jobs):
             failed = sum(_window_failed(w) for w in record.get('windows', []))

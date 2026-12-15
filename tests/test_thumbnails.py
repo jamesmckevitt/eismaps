@@ -929,3 +929,22 @@ def test_last_days_lists_each_day_up_to_today(tmp_path, monkeypatch):
     thumbnails.main(['--last-days', '3', '--output', str(tmp_path)])
     today = datetime.datetime.now(datetime.timezone.utc).date()
     assert listed == [(today - datetime.timedelta(days=n)).isoformat() for n in range(3)]
+
+
+def test_level0_thumbnails_are_kept_until_level1_arrives(tmp_path, monkeypatch):
+    root = str(tmp_path / 'out')
+    timestamp = '20130116_093720'
+    stored = {'timestamp': timestamp, 'level': 0, 'level1': 'No complete HDF5 files',
+              'windows': [{'iwin': 0, 'files': ['eis_l0_20130116_093720.fits_line_00_Fe_XII_195.120.int.gif']}]}
+    write_record(root, timestamp, stored)
+
+    def unavailable(*args):
+        raise RasterUnavailable('No complete HDF5 files for 20130116_093720')
+
+    def no_level0(*args):
+        raise AssertionError('the level 0 file should not be read again')
+
+    monkeypatch.setattr(thumbnails, 'fetch_raster', unavailable)
+    monkeypatch.setattr(thumbnails, 'level0_header', no_level0)
+    record = process_raster(timestamp, root, str(tmp_path))
+    assert record['windows'] == stored['windows'] and record['level'] == 0
