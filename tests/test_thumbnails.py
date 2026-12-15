@@ -1,5 +1,6 @@
 """Tests of thumbnail names, exposure choice and rendering."""
 
+import datetime
 import json
 import os
 
@@ -920,3 +921,11 @@ def test_success_removes_an_old_error_record(tmp_path, monkeypatch):
     assert 'error' not in record and _is_done(root, timestamp)
     assert not os.path.exists(error)
     assert not [name for name in os.listdir(os.path.dirname(error)) if name.endswith('.part')]
+
+
+def test_last_days_lists_each_day_up_to_today(tmp_path, monkeypatch):
+    listed = []
+    monkeypatch.setattr(thumbnails, 'list_rasters', lambda date, *args: listed.append(date) or [])
+    thumbnails.main(['--last-days', '3', '--output', str(tmp_path)])
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    assert listed == [(today - datetime.timedelta(days=n)).isoformat() for n in range(3)]

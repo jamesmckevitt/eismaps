@@ -17,6 +17,7 @@ file instead, in counts per second above the median of each spectrum.
 
 import argparse
 import contextlib
+import datetime
 import io
 import json
 import multiprocessing
@@ -1155,6 +1156,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Make EIS thumbnails for the SolarB archive.')
     parser.add_argument('rasters', nargs='*', help="Timestamps as YYYYMMDD_HHMMSS, or paths of level 1 data files or level 0 FITS files")
     parser.add_argument('--date', action='append', default=[], help='Add every raster of a day (YYYY-MM-DD)')
+    parser.add_argument('--last-days', type=int, default=0,
+                        help='Add every raster of this many days up to today (UTC), today included')
     parser.add_argument('--output', required=True, help='Top directory of the thumbnails')
     parser.add_argument('--work', default=None, help='Directory for downloads, which are removed after each raster')
     parser.add_argument('--level1-dir', default=None,
@@ -1182,7 +1185,9 @@ def main(argv=None):
         os.makedirs(args.work, exist_ok=True)
     rasters = list(args.rasters)
     failed_dates = []
-    for date in args.date:
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    dates = args.date + [(today - datetime.timedelta(days=n)).isoformat() for n in range(args.last_days)]
+    for date in dates:
         try:
             rasters.extend(list_rasters(date, args.level1_dir, args.level0_dir))
         except ConnectionError as error:
