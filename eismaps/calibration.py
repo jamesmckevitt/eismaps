@@ -516,7 +516,7 @@ def interpol_eis_ea(date, wavelength, short=False, long=False, radcal=False, ea_
     
     in_tai = anytim2tai(date)
 
-    if in_tai < anytim2tai('2006-10-20T10:20:00.000'):
+    if not quiet and in_tai < anytim2tai('2006-10-20T10:20:00.000'):
         print('WARNING: Selected date is before the start of normal EIS science operations. Output values may be inaccurate.')
 
     if not short and not long:
