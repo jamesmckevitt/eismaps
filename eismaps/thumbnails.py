@@ -1120,8 +1120,14 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
     with open(path + '.part', 'w') as output:
         json.dump(record, output, indent=1)
     os.replace(path + '.part', path)
-    if path == good and os.path.exists(good + '.error'):
-        os.remove(good + '.error')
+    if path == good:
+        if os.path.exists(good + '.error'):
+            os.remove(good + '.error')
+        # Thumbnails of the old record that the new one did not make again, such as level 0 ones.
+        for name in _record_files(stored) - _record_files(record):
+            old = os.path.join(os.path.dirname(good), os.path.basename(name))
+            if os.path.exists(old):
+                os.remove(old)
     return record
 
 
@@ -1138,6 +1144,11 @@ def _made_from_level0(record):
     """Return True for a record of thumbnails made from a level 0 file with no errors."""
     return (record is not None and record.get('level') == 0 and 'error' not in record
             and not any(_window_failed(w) for w in record.get('windows', [])))
+
+
+def _record_files(record):
+    """Return the names of the thumbnails listed in a record."""
+    return {name for w in (record or {}).get('windows', []) for name in w.get('files', [])}
 
 
 def _window_failed(window):

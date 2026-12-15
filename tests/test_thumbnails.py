@@ -948,3 +948,20 @@ def test_level0_thumbnails_are_kept_until_level1_arrives(tmp_path, monkeypatch):
     monkeypatch.setattr(thumbnails, 'level0_header', no_level0)
     record = process_raster(timestamp, root, str(tmp_path))
     assert record['windows'] == stored['windows'] and record['level'] == 0
+
+
+def test_remake_removes_thumbnails_no_longer_made(tmp_path, monkeypatch):
+    root = str(tmp_path / 'out')
+    timestamp = '20130116_093720'
+    old = ['eis_l0_20130116_093720.fits_line_00_FE_XII_195.120.int.gif',
+           'eis_l0_20130116_093720.fits_line_00_Fe_XII_195.120.int.gif']
+    record_path = write_record(root, timestamp, {'timestamp': timestamp, 'level': 0, 'windows': [{'iwin': 0, 'files': old}]})
+    folder = os.path.dirname(record_path)
+    for name in old:
+        open(os.path.join(folder, name), 'w').close()
+    new = {'timestamp': timestamp, 'windows': [{'iwin': 0, 'files': [old[1], old[1].replace('.int.', '.vel.')]}]}
+    monkeypatch.setattr(thumbnails, 'fetch_raster', lambda *args: 'eis_20130116_093720.data.h5')
+    monkeypatch.setattr(thumbnails, 'make_thumbnails', lambda *args: new)
+    process_raster(timestamp, root, str(tmp_path))
+    assert not os.path.exists(os.path.join(folder, old[0]))
+    assert os.path.exists(os.path.join(folder, old[1]))
