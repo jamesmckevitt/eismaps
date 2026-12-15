@@ -645,7 +645,7 @@ def make_helioprojective_map(
     -------
     tuple of (sunpy.map.Map, sunpy.map.Map) or (None, None)
         The full-disk map and a map of how many rasters contributed to each
-        pixel, or (None, None) if the reference map cannot be loaded. With
+        pixel, or None for each if the reference map cannot be loaded. With
         `uncertainty` or `companions`, a third element is returned: a dict
         holding the full-disk uncertainty map (key ``'uncertainty'``) and
         one full-disk map per companion name.
@@ -698,7 +698,7 @@ def make_helioprojective_map(
         first_map, first_map_label = _coerce_map_input(map_files[reference_index])
     except Exception as e:
         print(f"Error loading reference map {map_files[reference_index]}: {e}")
-        return None, None
+        return (None, None, None) if uncertainty is not None or companions is not None else (None, None)
 
     fd_size_arcsec = 3500  # fixed, so a bad raster cannot make a huge map and exhaust memory
 
