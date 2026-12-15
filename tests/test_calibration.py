@@ -6,9 +6,12 @@ import sunpy.map
 
 from eismaps.calibration import apply_calibration
 
+HEADER = {'cdelt1': 1.0, 'cdelt2': 1.0, 'cunit1': 'arcsec', 'cunit2': 'arcsec', 'ctype1': 'HPLN-TAN',
+          'ctype2': 'HPLT-TAN', 'date-obs': '2013-01-16T09:37:20'}
+
 
 def map_of(measurement):
-    return sunpy.map.Map(np.ones((2, 2)), {'cdelt1': 1.0, 'cdelt2': 1.0, 'measrmnt': measurement})
+    return sunpy.map.Map(np.ones((2, 2)), {**HEADER, 'measrmnt': measurement})
 
 
 def test_intensity_maps_are_calibrated():
