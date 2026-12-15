@@ -646,7 +646,9 @@ def _write_gif(canvas, path):
     canvas.draw()
     pixels = np.asarray(canvas.buffer_rgba())[:, :, :3]
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    Image.fromarray(pixels).quantize(colors=256, dither=Image.Dither.NONE).save(path, format='GIF')
+    # Written beside and then renamed, so that a website never serves half a file.
+    Image.fromarray(pixels).quantize(colors=256, dither=Image.Dither.NONE).save(path + '.part', format='GIF')
+    os.replace(path + '.part', path)
 
 
 def render_thumbnail(image, extent, labels, title, subtitle, measurement, path, equal=False, scale_pixels=None,
@@ -1103,10 +1105,14 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
             record = {'timestamp': timestamp, 'error': traceback.format_exc(limit=3)}
     record['seconds'] = round(time.perf_counter() - started, 1)
     # A failure goes in its own file, so it cannot replace a good record.
-    path = _record_path(output_root, timestamp) + ('.error' if 'error' in record else '')
+    good = _record_path(output_root, timestamp)
+    path = good + ('.error' if 'error' in record else '')
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w') as output:
+    with open(path + '.part', 'w') as output:
         json.dump(record, output, indent=1)
+    os.replace(path + '.part', path)
+    if path == good and os.path.exists(good + '.error'):
+        os.remove(good + '.error')
     return record
 
 

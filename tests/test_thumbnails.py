@@ -908,3 +908,15 @@ def test_only_level0_records_wait_for_level1(tmp_path):
     assert not _is_done(root, '20250326_040012')
     assert _is_done(root, '20250326_050012')
     assert _is_done(root, '20250326_060012')
+
+
+def test_success_removes_an_old_error_record(tmp_path, monkeypatch):
+    root = str(tmp_path / 'out')
+    timestamp = '20130116_093720'
+    error = write_record(root, timestamp, {'timestamp': timestamp, 'error': 'server down'}, '.error')
+    monkeypatch.setattr(thumbnails, 'fetch_raster', lambda *args: 'eis_20130116_093720.data.h5')
+    monkeypatch.setattr(thumbnails, 'make_thumbnails', lambda *args: {'timestamp': timestamp, 'windows': []})
+    record = process_raster(timestamp, root, str(tmp_path))
+    assert 'error' not in record and _is_done(root, timestamp)
+    assert not os.path.exists(error)
+    assert not [name for name in os.listdir(os.path.dirname(error)) if name.endswith('.part')]
