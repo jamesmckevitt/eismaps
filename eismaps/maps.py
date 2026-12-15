@@ -554,7 +554,9 @@ def get_chi2_map(fit_res, component=None):
     map_meta = map_int.meta.copy()
     map_meta['measrmnt'] = 'chi2'
     map_meta['bunit'] = 'chi2'
-    map_chi2 = sunpy.map.Map(fit_res.fit['chi2'], map_meta)
+    # A copy, as the map's values are later changed in place, and fit results
+    # of lines from one template share this array.
+    map_chi2 = sunpy.map.Map(np.array(fit_res.fit['chi2'], dtype=float), map_meta)
 
     return apply_default_plot_settings(map_chi2, measurement='chi2')
 
