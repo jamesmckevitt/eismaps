@@ -228,16 +228,15 @@ def batch(files, measurement=None, clip=False, save_fit=True, save_plot=False, o
             if file_output_dir is not None:
                 output_file_fit = os.path.join(file_output_dir, f"{file_name.replace('.fit.h5', f'.{m}.fits')}")
 
-            if save_fit and skip_done and os.path.exists(output_file_fit):
-                print(f"Skipping {m} map for {file_name} because it already exists.")
-                continue
-
             output_file_png = None
             if save_plot:
                 output_file_png = os.path.join(file_output_dir, f"{file_name.replace('.fit.h5', f'.{m}.png')}")
-                if skip_done and os.path.exists(output_file_png):
-                    print(f"Skipping {m} map for {file_name} because it already exists.")
-                    continue
+
+            # A map is skipped only if every file asked for exists.
+            wanted = [path for path, save in ((output_file_fit, save_fit), (output_file_png, save_plot)) if save]
+            if skip_done and wanted and all(os.path.exists(path) for path in wanted):
+                print(f"Skipping {m} map for {file_name} because it already exists.")
+                continue
 
             if m == 'ntv':
                 m_map = get_ntv_map(fit_res, component=main_component)
