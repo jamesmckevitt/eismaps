@@ -3,6 +3,7 @@
 import copy
 import eispac
 import os
+import threading
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 import matplotlib.pyplot as plt
@@ -19,6 +20,10 @@ CC = 2.9979E+5 # speed of light in km/s
 UNCERTAINTY_MEASUREMENTS = {'int_err': 'int', 'vel_err': 'vel', 'wid_err': 'wid'}
 MEASUREMENT_PARAMETERS = {'vel': 'centroid', 'vel_err': 'centroid', 'wid': 'width', 'wid_err': 'width', 'ntv': 'width'}
 VALID_MEASUREMENTS = ['int', 'vel', 'wid', 'ntv', 'chi2', *UNCERTAINTY_MEASUREMENTS]
+
+# make_maps runs in threads, and pyplot is not thread-safe, so plots are
+# drawn one at a time.
+_PLOT_LOCK = threading.Lock()
 
 def map_sd_filter(map,stds=3,log=False):
     """Return a copy of a map with outliers set to NaN.
@@ -301,17 +306,17 @@ def batch(files, measurement=None, clip=False, save_fit=True, save_plot=False, o
                 m_map.save(output_file_fit, overwrite=True)
 
             if save_plot:
-                plt.figure()
-                m_map.plot()
                 extend = 'both' if m in {'vel', 'wid', 'ntv'} else 'max'
                 cb_label = str(m_map.meta.get('measrmnt') or '').strip()
                 bunit = str(m_map.meta.get('bunit') or '').strip()
                 if cb_label and bunit:
                     cb_label = f'{cb_label} [{bunit}]'
-                plt.colorbar(label=cb_label or None, extend=extend)
-
-                plt.savefig(output_file_png)
-                plt.close()
+                with _PLOT_LOCK:
+                    plt.figure()
+                    m_map.plot()
+                    plt.colorbar(label=cb_label or None, extend=extend)
+                    plt.savefig(output_file_png)
+                    plt.close()
 
             maps_by_measurement[m].append(m_map)
 
