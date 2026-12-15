@@ -706,7 +706,14 @@ def calibration_factor(date, wavelength, method='del_zanna_2025'):
 
 
 def _calibrate_with_method(map, method):
-    """Multiply a map by its calibration factor and record the calibration in its metadata."""
+    """Multiply a map by its calibration factor and record the calibration in its metadata.
+
+    Raises ValueError for a map whose `measrmnt` is not an intensity or its
+    uncertainty, such as a velocity map.
+    """
+    measurement = str(map.meta.get('measrmnt', '')).strip()
+    if measurement and 'intensity' not in measurement.lower():
+        raise ValueError(f"Only intensity maps can be calibrated, not a '{measurement}' map.")
     if method in ('ground', 'ground_cal', 'preflight'):
         factor = 1.0
     else:
@@ -737,7 +744,8 @@ def calibrate_map(map, method='del_zanna_2025'):
 
     The methods are 'ground', 'ground_cal', 'preflight', 'del_zanna_2013',
     'warren_2014' and 'del_zanna_2025'. Intensity uncertainty maps (`int_err`
-    from :func:`eismaps.make_maps`) are scaled by the same factor.
+    from :func:`eismaps.make_maps`) are scaled by the same factor. Maps of
+    other measurements raise ValueError.
     """
     if method not in CALIBRATION_METHODS:
         raise ValueError(f'Unknown calibration method: {method}. Choose from {sorted(CALIBRATION_METHODS)}')
@@ -887,7 +895,8 @@ def apply_calibration(maps, *, method='del_zanna_2025', ncpu='max'):
     ----------
     maps : sunpy.map.Map, list, dict, or path-like
         A map, a map file path, a list or MapSequence of maps, or a dict of
-        any of these, whose entries are calibrated in turn.
+        any of these, whose entries are calibrated in turn. All must be
+        intensity or intensity uncertainty maps.
     method : str, default='del_zanna_2025'
         Calibration method passed to :func:`calibrate_map`.
     ncpu : int or str, default='max'
