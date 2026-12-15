@@ -8,6 +8,7 @@ Carrington map.
 """
 
 import contextlib
+import contextvars
 import copy
 import numbers
 import os
@@ -58,6 +59,17 @@ def _resolve_ncpu(ncpu):
     if isinstance(ncpu, int) and ncpu > 0:
         return ncpu
     raise ValueError("ncpu must be a positive integer or 'max'.")
+
+
+def _rotation_state_per_thread():
+    """Return True if sunpy keeps the state of propagate_with_solar_surface per thread.
+
+    Newer versions hold it in context variables, which each thread has its
+    own copy of. Older ones use module variables shared by all threads.
+    """
+    from sunpy.coordinates import _transformations
+    return all(isinstance(getattr(_transformations, name, None), contextvars.ContextVar)
+               for name in ('_autoapply_diffrot', '_ignore_sun_motion'))
 
 def _combine_data_max_abs(combined_data: np.ndarray, new_data: np.ndarray) -> np.ndarray:
     """
@@ -595,8 +607,9 @@ def make_helioprojective_map(
     ncpu : int or {'max'}, default='max'
         Number of threads used to prepare and reproject the maps. 'max' uses
         all available CPUs. The maps are processed one at a time when
-        `preserve_limb` is True, and with `uncertainty`, `companions` or
-        `skip_nan`.
+        `preserve_limb` is True, with `uncertainty`, `companions` or
+        `skip_nan`, and with `apply_rotation` in sunpy versions whose
+        rotation setting is shared by all threads.
     reference_map : {'first', 'last'}, default='first'
         Map that sets the reference time and the coordinate frame of the
         full-disk WCS. With ``apply_rotation=True`` all other maps are
@@ -751,7 +764,10 @@ def make_helioprojective_map(
     # to None on exit. That breaks reprojections running in other threads with
     # `AttributeError: 'NoneType' object has no attribute 'only_off_disk'` in
     # Helioprojective.make_3d, so these maps are processed one at a time.
-    if preserve_limb and workers > 1:
+    # Rotation has the same problem in sunpy versions that keep the state of
+    # propagate_with_solar_surface in a module variable: a thread leaving it
+    # turns rotation off for the others.
+    if preserve_limb or (apply_rotation and not _rotation_state_per_thread()):
         workers = 1
 
     def _prepare_reprojected_map(map_file):
