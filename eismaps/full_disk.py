@@ -8,6 +8,7 @@ Carrington map.
 """
 
 import contextlib
+import contextvars
 import copy
 import numbers
 import os
@@ -58,6 +59,32 @@ def _resolve_ncpu(ncpu):
     if isinstance(ncpu, int) and ncpu > 0:
         return ncpu
     raise ValueError("ncpu must be a positive integer or 'max'.")
+
+
+def _check_overlap(overlap):
+    """Return a valid `overlap` option, with 'nan' as NaN, or raise ValueError."""
+    if isinstance(overlap, str):
+        if overlap == 'nan':
+            return np.nan
+        if overlap in ('max', 'mean'):
+            return overlap
+    elif isinstance(overlap, numbers.Real):
+        return overlap
+    raise ValueError("overlap must be 'max', 'mean', 'nan' or a number.")
+
+
+def _rotation_state_per_thread():
+    """Return True if sunpy keeps the state of `propagate_with_solar_surface` per thread.
+
+    Newer versions hold it in context variables, which each thread has its
+    own copy of. Older ones use module variables shared by all threads.
+    """
+    try:
+        from sunpy.coordinates import _transformations
+    except ImportError:
+        return False
+    return all(isinstance(getattr(_transformations, name, None), contextvars.ContextVar)
+               for name in ('_autoapply_diffrot', '_ignore_sun_motion'))
 
 def _combine_data_max_abs(combined_data: np.ndarray, new_data: np.ndarray) -> np.ndarray:
     """
@@ -595,8 +622,9 @@ def make_helioprojective_map(
     ncpu : int or {'max'}, default='max'
         Number of threads used to prepare and reproject the maps. 'max' uses
         all available CPUs. The maps are processed one at a time when
-        `preserve_limb` is True, and with `uncertainty`, `companions` or
-        `skip_nan`.
+        `preserve_limb` is True, with `uncertainty`, `companions` or
+        `skip_nan`, and with `apply_rotation` in sunpy versions whose
+        rotation setting is shared by all threads.
     reference_map : {'first', 'last'}, default='first'
         Map that sets the reference time and the coordinate frame of the
         full-disk WCS. With ``apply_rotation=True`` all other maps are
@@ -632,7 +660,7 @@ def make_helioprojective_map(
     -------
     tuple of (sunpy.map.Map, sunpy.map.Map) or (None, None)
         The full-disk map and a map of how many rasters contributed to each
-        pixel, or (None, None) if the reference map cannot be loaded. With
+        pixel, or None for each if the reference map cannot be loaded. With
         `uncertainty` or `companions`, a third element is returned: a dict
         holding the full-disk uncertainty map (key ``'uncertainty'``) and
         one full-disk map per companion name.
@@ -675,6 +703,7 @@ def make_helioprojective_map(
 
     if reference_map not in ('first', 'last'):
         raise ValueError("reference_map must be 'first' or 'last'.")
+    overlap = _check_overlap(overlap)
 
     # Suppress SunPy INFO messages about missing solar radius metadata
     sunpy_logger = logging.getLogger('sunpy')
@@ -685,7 +714,7 @@ def make_helioprojective_map(
         first_map, first_map_label = _coerce_map_input(map_files[reference_index])
     except Exception as e:
         print(f"Error loading reference map {map_files[reference_index]}: {e}")
-        return None, None
+        return (None, None, None) if uncertainty is not None or companions is not None else (None, None)
 
     fd_size_arcsec = 3500  # fixed, so a bad raster cannot make a huge map and exhaust memory
 
@@ -751,7 +780,10 @@ def make_helioprojective_map(
     # to None on exit. That breaks reprojections running in other threads with
     # `AttributeError: 'NoneType' object has no attribute 'only_off_disk'` in
     # Helioprojective.make_3d, so these maps are processed one at a time.
-    if preserve_limb and workers > 1:
+    # Rotation has the same problem in sunpy versions that keep the state of
+    # propagate_with_solar_surface in a module variable: a thread leaving it
+    # turns rotation off for the others.
+    if preserve_limb or (apply_rotation and not _rotation_state_per_thread()):
         workers = 1
 
     def _prepare_reprojected_map(map_file):
@@ -900,13 +932,7 @@ def make_carrington_map(map_files, save_dir, wavelength, measurement, overlap, a
 
     if reference_map not in ('first', 'last'):
         raise ValueError("reference_map must be 'first' or 'last'.")
-    if isinstance(overlap, str):
-        if overlap == 'nan':
-            overlap = np.nan
-        elif overlap not in ('max', 'mean'):
-            raise ValueError("overlap must be 'max', 'mean', 'nan' or a number.")
-    elif not isinstance(overlap, numbers.Real):
-        raise ValueError("overlap must be 'max', 'mean', 'nan' or a number.")
+    overlap = _check_overlap(overlap)
 
     map_files = _normalise_map_collection(map_files)
 

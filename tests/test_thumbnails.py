@@ -189,6 +189,36 @@ def test_one_failed_raster_does_not_stop_a_batch():
     assert 'error' in record
 
 
+class InlinePool:
+    """Stands in for `multiprocessing.Pool`, running jobs in this process."""
+
+    def __init__(self, processes):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def imap_unordered(self, function, jobs):
+        return map(function, jobs)
+
+
+def test_raster_given_twice_is_made_once(tmp_path, monkeypatch):
+    made = []
+    monkeypatch.setattr(thumbnails.multiprocessing, 'Pool', InlinePool)
+    monkeypatch.setattr(thumbnails, '_process',
+                        lambda job: made.append(job[0]) or {'timestamp': job[0], 'seconds': 0.0, 'windows': []})
+    thumbnails.main(['20130116_093720', 'eis_20130116_093720.data.h5', '--output', str(tmp_path)])
+    assert made == ['20130116_093720']
+
+
+def test_raster_without_a_time_is_a_usage_error(tmp_path):
+    with pytest.raises(SystemExit):
+        thumbnails.main(['nonsense', '--output', str(tmp_path)])
+
+
 def test_thumbnail_is_a_768_pixel_gif(tmp_path):
     image = np.random.default_rng(1).normal(size=(40, 30))
     image[5, 5] = np.nan

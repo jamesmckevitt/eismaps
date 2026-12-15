@@ -1209,6 +1209,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         _check_options(args.min_peak_snr, args.min_good_fraction, args.nonpositive)
+        for raster in args.rasters:
+            _timestamp(raster)
     except ValueError as error:
         parser.error(str(error))
 
@@ -1225,6 +1227,12 @@ def main(argv=None):
         except ConnectionError as error:
             print(error, flush=True)
             failed_dates.append(date)
+    # A raster given twice, as by overlapping dates, would be made by two
+    # processes at once, writing the same files.
+    unique = {}
+    for raster in rasters:
+        unique.setdefault(_timestamp(raster), raster)
+    rasters = list(unique.values())
     if not args.overwrite:
         rasters = [r for r in rasters if not _is_done(args.output, r)]
 

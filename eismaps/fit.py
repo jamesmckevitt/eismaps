@@ -45,7 +45,7 @@ def _template_line_ids(template_path):
     tpl = eispac.read_template(template_path)
     return [change_line_format(line) for line in tpl.template['line_ids']]
 
-def fit_specific_line(file, iwin, template, lines_to_fit='all', lock_to_window=False, line_label=None, ncpu='max', filter_chi2=None, save=True, ignore_unknown=True, output_dir=None, output_dir_tree=False):
+def fit_specific_line(file, iwin, template, lines_to_fit='all', lock_to_window=False, line_label=None, ncpu='max', filter_chi2=None, save=True, ignore_unknown=True, output_dir=None, output_dir_tree=False, skip_done=True):
     """Fit one spectral window with one template.
 
     Parameters
@@ -78,6 +78,9 @@ def fit_specific_line(file, iwin, template, lines_to_fit='all', lock_to_window=F
         Directory for the fit files. Defaults to the directory of `file`.
     output_dir_tree : bool, default=False
         If True, write to ``YYYY/MM/DD`` subdirectories of `output_dir`.
+    skip_done : bool, default=True
+        With `save`, skip the fit if its files exist, and keep existing
+        files. If False, fit again and replace them.
 
     Returns
     -------
@@ -98,7 +101,7 @@ def fit_specific_line(file, iwin, template, lines_to_fit='all', lock_to_window=F
     # With lock_to_window, skip if the window's fit file exists.
     if save and lock_to_window:
         new_filename_window = os.path.join(output_dir, f"{os.path.basename(file).split('.')[0]}.{line_label.replace(' ', '_').replace('.', '_').lower()}.fit.h5")
-        if os.path.exists(new_filename_window):
+        if skip_done and os.path.exists(new_filename_window):
             print(f"Fit already exists for {line_label} and using lock_to_window so skipping.")
             return
 
@@ -116,7 +119,7 @@ def fit_specific_line(file, iwin, template, lines_to_fit='all', lock_to_window=F
         print("None of the lines in the template are in the list of lines to fit. Skipping.")
         return
 
-    if save:
+    if save and skip_done:
         if all([os.path.exists(os.path.join(output_dir, f"{os.path.basename(file).split('.')[0]}.{line}.fit.h5")) for line in template_lines]):
             print(f"All lines in the template have already been fitted. Skipping.")
             return
@@ -173,13 +176,12 @@ def fit_specific_line(file, iwin, template, lines_to_fit='all', lock_to_window=F
                 # e.g. eis_20130116_093720.al_09_284_015.2c-0.fit.h5 becomes
                 # eis_20130116_093720.al_09_284_015.fit.h5
                 new_filename_line = os.path.join(os.path.dirname(saved_fit), os.path.basename(saved_fit).split('.')[0]+'.'+os.path.basename(saved_fit).split('.')[1]+'.'+os.path.basename(saved_fit).split('.')[3]+'.'+os.path.basename(saved_fit).split('.')[4])
-                if not os.path.exists(new_filename_line):
-                    os.rename(saved_fit, new_filename_line)
-                    kept_saved_fits.append(new_filename_line)
-                else:
+                if skip_done and os.path.exists(new_filename_line):
                     os.remove(saved_fit)
                     print(f"{saved_fit} not renamed to {new_filename_line} as file already exists")
-                    kept_saved_fits.append(new_filename_line)
+                else:
+                    os.replace(saved_fit, new_filename_line)
+                kept_saved_fits.append(new_filename_line)
 
     else:
         print(f"Fit complete but not saved.")
@@ -226,9 +228,9 @@ def batch(files, lines_to_fit='all', ncpu='max', filter_chi2=None, save=True, ou
     list_lines_only : bool, default=False
         If True, return the available lines instead of fitting.
     skip_done : bool, default=True
-        With ``save=True`` and `output_dir` set, load the existing
-        ``.fit.h5`` files instead of fitting when all the files expected
-        from a window or template exist.
+        With ``save=True``, load the existing ``.fit.h5`` files instead of
+        fitting when all the files expected from a window or template exist.
+        If False, fit again and replace the files.
 
     Returns
     -------
@@ -268,7 +270,7 @@ def batch(files, lines_to_fit='all', ncpu='max', filter_chi2=None, save=True, ou
                     # A title that is not a line, such as 'Fe IX_XI 188.350'.
                     line_label = f"{os.path.basename(str(template_to_fit)).split('.')[0]}_win{iwin:02d}"
 
-                if skip_done and save and output_dir is not None:
+                if skip_done and save:
                     resolved_dir = _resolve_output_dir(file, output_dir, output_dir_tree)
                     file_stem = os.path.basename(file).split('.')[0]
                     lock_path = os.path.join(resolved_dir, f"{file_stem}.{line_label}.fit.h5")
@@ -282,6 +284,7 @@ def batch(files, lines_to_fit='all', ncpu='max', filter_chi2=None, save=True, ou
                     lock_to_window=True, line_label=line_label,
                     ncpu=ncpu, filter_chi2=filter_chi2,
                     save=save, output_dir=output_dir, output_dir_tree=output_dir_tree,
+                    skip_done=skip_done,
                 )
                 if fit_result is not None:
                     fit_results.append(fit_result)
@@ -310,7 +313,7 @@ def batch(files, lines_to_fit='all', ncpu='max', filter_chi2=None, save=True, ou
 
             for tpath, line_idx_pairs in templates_to_lines.items():
                 # skip_done: if all expected output files exist, load them instead of refitting.
-                if skip_done and save and output_dir is not None:
+                if skip_done and save:
                     resolved_dir = _resolve_output_dir(file, output_dir, output_dir_tree)
                     file_stem = os.path.basename(file).split('.')[0]
                     cached = []
@@ -339,6 +342,7 @@ def batch(files, lines_to_fit='all', ncpu='max', filter_chi2=None, save=True, ou
                     lines_to_fit=[line_id for line_id, _ in line_idx_pairs],
                     ncpu=ncpu, filter_chi2=filter_chi2,
                     save=save, output_dir=output_dir, output_dir_tree=output_dir_tree,
+                    skip_done=skip_done,
                 )
                 if fit_result is None:
                     continue

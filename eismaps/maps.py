@@ -3,6 +3,7 @@
 import copy
 import eispac
 import os
+import threading
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 import matplotlib.pyplot as plt
@@ -19,6 +20,10 @@ CC = 2.9979E+5 # speed of light in km/s
 UNCERTAINTY_MEASUREMENTS = {'int_err': 'int', 'vel_err': 'vel', 'wid_err': 'wid'}
 MEASUREMENT_PARAMETERS = {'vel': 'centroid', 'vel_err': 'centroid', 'wid': 'width', 'wid_err': 'width', 'ntv': 'width'}
 VALID_MEASUREMENTS = ['int', 'vel', 'wid', 'ntv', 'chi2', *UNCERTAINTY_MEASUREMENTS]
+
+# make_maps runs in threads, and pyplot is not thread-safe, so plots are
+# drawn one at a time.
+_PLOT_LOCK = threading.Lock()
 
 def map_sd_filter(map,stds=3,log=False):
     """Return a copy of a map with outliers set to NaN.
@@ -102,17 +107,19 @@ def _meta_scalar(value):
 
 
 def _default_fit_filename(fit_res):
-    """Return a fit filename, ``eis_YYYYMMDD_HHMMSS.<line>.fit.h5``, for an in-memory fit."""
+    """Return a fit filename, ``eis_YYYYMMDD_HHMMSS.<line>.fit.h5``, for an in-memory fit.
+
+    The line is that of the main component.
+    """
     date_obs = _meta_scalar(fit_res.meta['date_obs'])
-    line_id = fit_res.meta.get('line_id')
-    if line_id is None:
-        line_ids = fit_res.fit.get('line_ids')
-        if line_ids is None or len(line_ids) == 0:
-            line_id = 'unknown_line'
-        else:
-            line_id = change_line_format(_meta_scalar(line_ids[0]))
+    line_ids = fit_res.fit.get('line_ids')
+    component = int(fit_res.fit.get('main_component', 0))
+    if line_ids is not None and 0 <= component < len(line_ids):
+        line_id = change_line_format(_meta_scalar(line_ids[component]))
+    elif fit_res.meta.get('line_id') is not None:
+        line_id = _meta_scalar(fit_res.meta['line_id']).replace(' ', '_').replace('.', '_').lower()
     else:
-        line_id = _meta_scalar(line_id).replace(' ', '_').replace('.', '_').lower()
+        line_id = 'unknown_line'
     file_date = date_obs.split('T')[0].replace('-', '')
     file_time = date_obs.split('T')[1].split('.')[0].replace(':', '')
     return f"eis_{file_date}_{file_time}.{line_id}.fit.h5"
@@ -221,16 +228,15 @@ def batch(files, measurement=None, clip=False, save_fit=True, save_plot=False, o
             if file_output_dir is not None:
                 output_file_fit = os.path.join(file_output_dir, f"{file_name.replace('.fit.h5', f'.{m}.fits')}")
 
-            if save_fit and skip_done and os.path.exists(output_file_fit):
-                print(f"Skipping {m} map for {file_name} because it already exists.")
-                continue
-
             output_file_png = None
             if save_plot:
                 output_file_png = os.path.join(file_output_dir, f"{file_name.replace('.fit.h5', f'.{m}.png')}")
-                if skip_done and os.path.exists(output_file_png):
-                    print(f"Skipping {m} map for {file_name} because it already exists.")
-                    continue
+
+            # A map is skipped only if every file asked for exists.
+            wanted = [path for path, save in ((output_file_fit, save_fit), (output_file_png, save_plot)) if save]
+            if skip_done and wanted and all(os.path.exists(path) for path in wanted):
+                print(f"Skipping {m} map for {file_name} because it already exists.")
+                continue
 
             if m == 'ntv':
                 m_map = get_ntv_map(fit_res, component=main_component)
@@ -299,17 +305,17 @@ def batch(files, measurement=None, clip=False, save_fit=True, save_plot=False, o
                 m_map.save(output_file_fit, overwrite=True)
 
             if save_plot:
-                plt.figure()
-                m_map.plot()
                 extend = 'both' if m in {'vel', 'wid', 'ntv'} else 'max'
                 cb_label = str(m_map.meta.get('measrmnt') or '').strip()
                 bunit = str(m_map.meta.get('bunit') or '').strip()
                 if cb_label and bunit:
                     cb_label = f'{cb_label} [{bunit}]'
-                plt.colorbar(label=cb_label or None, extend=extend)
-
-                plt.savefig(output_file_png)
-                plt.close()
+                with _PLOT_LOCK:
+                    plt.figure()
+                    m_map.plot()
+                    plt.colorbar(label=cb_label or None, extend=extend)
+                    plt.savefig(output_file_png)
+                    plt.close()
 
             maps_by_measurement[m].append(m_map)
 
@@ -554,7 +560,9 @@ def get_chi2_map(fit_res, component=None):
     map_meta = map_int.meta.copy()
     map_meta['measrmnt'] = 'chi2'
     map_meta['bunit'] = 'chi2'
-    map_chi2 = sunpy.map.Map(fit_res.fit['chi2'], map_meta)
+    # A copy, as the map's values are later changed in place, and fit results
+    # of lines from one template share this array.
+    map_chi2 = sunpy.map.Map(np.array(fit_res.fit['chi2'], dtype=float), map_meta)
 
     return apply_default_plot_settings(map_chi2, measurement='chi2')
 
