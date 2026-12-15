@@ -74,12 +74,15 @@ def _check_overlap(overlap):
 
 
 def _rotation_state_per_thread():
-    """Return True if sunpy keeps the state of propagate_with_solar_surface per thread.
+    """Return True if sunpy keeps the state of `propagate_with_solar_surface` per thread.
 
     Newer versions hold it in context variables, which each thread has its
     own copy of. Older ones use module variables shared by all threads.
     """
-    from sunpy.coordinates import _transformations
+    try:
+        from sunpy.coordinates import _transformations
+    except ImportError:
+        return False
     return all(isinstance(getattr(_transformations, name, None), contextvars.ContextVar)
                for name in ('_autoapply_diffrot', '_ignore_sun_motion'))
 
