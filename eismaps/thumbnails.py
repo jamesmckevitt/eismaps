@@ -1122,13 +1122,18 @@ def _record_path(output_root, timestamp):
 
 
 def _is_done(output_root, raster):
-    """Return True if a raster has a record with no errors."""
+    """Return True if a raster has a record with no errors, made from its level 1 file.
+
+    A raster made from its level 0 file is made again when it is next asked
+    for, as its level 1 file may have arrived since. Slot and engineering
+    observations that were skipped stay done.
+    """
     try:
         with open(_record_path(output_root, _timestamp(raster))) as stored:
             record = json.load(stored)
     except (OSError, ValueError):
         return False
-    return not any(_window_failed(w) for w in record['windows'])
+    return record.get('level') != 0 and not any(_window_failed(w) for w in record['windows'])
 
 
 def _process(arguments):

@@ -653,7 +653,8 @@ def test_missing_level1_falls_back_to_level0(tmp_path, monkeypatch):
     monkeypatch.setattr(thumbnails, 'fetch_level0', lambda timestamp, directory, *args: path)
     record = thumbnails.process_raster('20130116_093720', str(tmp_path / 'out'))
     assert record['level'] == 0 and record['level1'].startswith('No complete HDF5')
-    assert thumbnails._is_done(str(tmp_path / 'out'), '20130116_093720')
+    # Made again on the next run, in case the level 1 file has arrived.
+    assert not thumbnails._is_done(str(tmp_path / 'out'), '20130116_093720')
 
 
 def test_slot_observation_is_skipped_and_counts_as_done(tmp_path, monkeypatch):
@@ -888,3 +889,22 @@ def test_leap_second_is_mended_only_in_times(tmp_path):
     with h5py.File(path, 'r') as f:
         assert f['index/date_obs'][0] == b'2012-06-30 23:59:59.999'
         assert f['index/obstitle'][0] == b'Run T10:20:60 ?'
+
+
+def write_record(root, timestamp, record, suffix=''):
+    path = _record_path(root, timestamp) + suffix
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as output:
+        json.dump(record, output)
+    return path
+
+
+def test_only_level0_records_wait_for_level1(tmp_path):
+    root = str(tmp_path)
+    write_record(root, '20250326_040012', {'windows': [{'iwin': 0}], 'level': 0, 'level1': 'No complete HDF5 files'})
+    write_record(root, '20250326_050012', {'windows': [], 'skipped': 'No complete HDF5 files for 20250326_050012, '
+                                           'and the level 0 file is not for the 1" or 2" slit (SLIT_ID 40")'})
+    write_record(root, '20250326_060012', {'windows': [{'iwin': 0}]})
+    assert not _is_done(root, '20250326_040012')
+    assert _is_done(root, '20250326_050012')
+    assert _is_done(root, '20250326_060012')
