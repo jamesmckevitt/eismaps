@@ -171,3 +171,86 @@ def test_refused_listing_is_not_tried_again(monkeypatch):
     with pytest.raises(ConnectionError):
         archive.list_rasters('2007-07-05')
     assert len(calls) == 1
+
+
+def local_raster(root, timestamp, size=3):
+    """Write a level 1 data and header file pair in a local copy of the mirror."""
+    day = root / timestamp[:4] / timestamp[4:6] / timestamp[6:8]
+    day.mkdir(parents=True, exist_ok=True)
+    for kind in ('data', 'head'):
+        with h5py.File(day / f'eis_{timestamp}.{kind}.h5', 'w') as f:
+            f['x'] = np.arange(size)
+    return day / f'eis_{timestamp}.data.h5'
+
+
+def test_local_mirror_is_listed_in_place_of_the_mirror_server(tmp_path, monkeypatch):
+    local_raster(tmp_path, '20130116_093720')
+    urls = []
+
+    def urlopen(url, timeout, context=None):
+        urls.append(url)
+        if 'nrl' in url:
+            return io.BytesIO(b'<a href="eis_20130116_104840.data.h5">x</a>')
+        return io.BytesIO(b'')
+
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    assert archive.list_rasters('2013-01-16', level1_dir=str(tmp_path)) == ['20130116_093720', '20130116_104840']
+    assert not any('mssl' in url for url in urls)
+
+
+def test_complete_local_files_are_read_in_place(tmp_path, monkeypatch):
+    data = local_raster(tmp_path / 'mirror', '20130116_093720')
+
+    def urlopen(url, timeout, context=None):
+        raise AssertionError('nothing should be downloaded')
+
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    assert archive.fetch_raster('20130116_093720', str(tmp_path / 'work'), str(tmp_path / 'mirror')) == str(data)
+    assert not (tmp_path / 'work').exists()
+
+
+def test_truncated_local_file_is_downloaded_from_nrl(tmp_path, monkeypatch):
+    data = local_raster(tmp_path / 'mirror', '20130116_093720')
+    whole = data.read_bytes()
+    data.write_bytes(whole[:200])
+    urls = []
+
+    def urlopen(url, timeout, context=None):
+        urls.append(url)
+        return io.BytesIO(whole)
+
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    path = archive.fetch_raster('20130116_093720', str(tmp_path / 'work'), str(tmp_path / 'mirror'))
+    assert path == str(tmp_path / 'work' / 'eis_20130116_093720.data.h5')
+    assert urls and all(url.startswith(archive.NRL_SERVER) for url in urls)
+
+
+def test_local_level0_file_is_used_in_place(tmp_path, monkeypatch):
+    whole = level0_bytes(tmp_path)
+    day = tmp_path / 'level0' / '2013' / '01' / '16'
+    day.mkdir(parents=True)
+    (day / 'eis_l0_20130116_093720.fits.gz').write_bytes(whole)
+
+    def urlopen(url, timeout, context=None):
+        raise AssertionError('nothing should be downloaded')
+
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    level0_dir = str(tmp_path / 'level0')
+    assert archive.level0_header('20130116_093720', level0_dir)['SLIT_ID'] == '40"'
+    path = archive.fetch_level0('20130116_093720', str(tmp_path / 'work'), level0_dir)
+    assert path == str(day / 'eis_l0_20130116_093720.fits.gz')
+
+
+def test_local_level0_copy_is_listed_in_place_of_ral(tmp_path, monkeypatch):
+    day = tmp_path / 'level0' / '2013' / '01' / '16'
+    day.mkdir(parents=True)
+    (day / 'eis_l0_20130116_120000.fits.gz').write_bytes(b'')
+    urls = []
+
+    def urlopen(url, timeout, context=None):
+        urls.append(url)
+        return io.BytesIO(b'')
+
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    assert archive.list_rasters('2013-01-16', level0_dir=str(tmp_path / 'level0')) == ['20130116_120000']
+    assert not any(url.startswith(archive.LEVEL0_SERVER) for url in urls)

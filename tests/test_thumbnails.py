@@ -649,8 +649,8 @@ def test_missing_level1_falls_back_to_level0(tmp_path, monkeypatch):
         raise RasterUnavailable('No complete HDF5 files for 20130116_093720')
 
     monkeypatch.setattr(thumbnails, 'fetch_raster', unavailable)
-    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp: {'SLIT_ID': '2"'})
-    monkeypatch.setattr(thumbnails, 'fetch_level0', lambda timestamp, directory: path)
+    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp, *args: {'SLIT_ID': '2"'})
+    monkeypatch.setattr(thumbnails, 'fetch_level0', lambda timestamp, directory, *args: path)
     record = thumbnails.process_raster('20130116_093720', str(tmp_path / 'out'))
     assert record['level'] == 0 and record['level1'].startswith('No complete HDF5')
     assert thumbnails._is_done(str(tmp_path / 'out'), '20130116_093720')
@@ -661,7 +661,7 @@ def test_slot_observation_is_skipped_and_counts_as_done(tmp_path, monkeypatch):
         raise RasterUnavailable('No complete HDF5 files for 20130116_093720')
 
     monkeypatch.setattr(thumbnails, 'fetch_raster', unavailable)
-    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp: {'SLIT_ID': '40"'})
+    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp, *args: {'SLIT_ID': '40"'})
     record = thumbnails.process_raster('20130116_093720', str(tmp_path))
     assert 'skipped' in record and 'error' not in record
     assert thumbnails._is_done(str(tmp_path), '20130116_093720')
@@ -681,8 +681,8 @@ def test_unreadable_level0_file_gives_an_error_record(tmp_path, monkeypatch):
         raise KeyError('NWIN')
 
     monkeypatch.setattr(thumbnails, 'fetch_raster', unavailable)
-    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp: {'SLIT_ID': '2"'})
-    monkeypatch.setattr(thumbnails, 'fetch_level0', lambda timestamp, directory: 'eis_l0_20130116_093720.fits.gz')
+    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp, *args: {'SLIT_ID': '2"'})
+    monkeypatch.setattr(thumbnails, 'fetch_level0', lambda timestamp, directory, *args: 'eis_l0_20130116_093720.fits.gz')
     monkeypatch.setattr(thumbnails, 'read_level0', broken)
     record = thumbnails.process_raster('20130116_093720', str(tmp_path))
     assert 'NWIN' in record['error']
@@ -697,7 +697,7 @@ def test_outage_is_retried_not_made_from_level0(tmp_path, monkeypatch):
         raise ConnectionError(message)
 
     monkeypatch.setattr(thumbnails, 'fetch_raster', outage)
-    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp: level0_requests.append(timestamp))
+    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp, *args: level0_requests.append(timestamp))
     record = thumbnails.process_raster('20130116_093720', str(tmp_path))
     assert record['error'] == message
     assert level0_requests == []
@@ -717,7 +717,7 @@ def test_engineering_level0_file_is_skipped(tmp_path, monkeypatch):
         raise RasterUnavailable('No complete HDF5 files for 20250326_040012')
 
     monkeypatch.setattr(thumbnails, 'fetch_raster', unavailable)
-    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp: {'SLIT_ID': '1"', 'SCI_OBJ': 'ENG', 'STUD_ACR': 'regcal074'})
+    monkeypatch.setattr(thumbnails, 'level0_header', lambda timestamp, *args: {'SLIT_ID': '1"', 'SCI_OBJ': 'ENG', 'STUD_ACR': 'regcal074'})
     record = thumbnails.process_raster('20250326_040012', str(tmp_path))
     assert 'engineering' in record['skipped'] and 'error' not in record
 

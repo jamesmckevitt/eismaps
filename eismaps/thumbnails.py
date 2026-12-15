@@ -1028,14 +1028,14 @@ def _level0_skip(header, reason):
     return f'{reason}, and the level 0 file is not for the 1" or 2" slit (SLIT_ID {slit or "missing"})'
 
 
-def _level0_record(timestamp, output_root, directory, reason, min_good_fraction, nonpositive):
+def _level0_record(timestamp, output_root, directory, reason, min_good_fraction, nonpositive, level0_dir=None):
     """Return the record of a raster made from its level 0 file, or of why it could not be made."""
     try:
-        skipped = _level0_skip(level0_header(timestamp), reason)
+        skipped = _level0_skip(level0_header(timestamp, level0_dir), reason)
         if skipped:
             return {'timestamp': timestamp, 'windows': [], 'skipped': skipped}
-        record = make_level0_thumbnails(fetch_level0(timestamp, directory), output_root, min_good_fraction,
-                                        nonpositive)
+        record = make_level0_thumbnails(fetch_level0(timestamp, directory, level0_dir), output_root,
+                                        min_good_fraction, nonpositive)
     except RasterUnavailable as error:
         return {'timestamp': timestamp, 'error': f'{reason}. {error}'}
     except Exception:
@@ -1050,7 +1050,8 @@ def _is_level0_file(path):
 
 
 def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='del_zanna_2025',
-                   min_peak_snr=MIN_PEAK_SNR, min_good_fraction=MIN_GOOD_FRACTION, nonpositive=NONPOSITIVE):
+                   min_peak_snr=MIN_PEAK_SNR, min_good_fraction=MIN_GOOD_FRACTION, nonpositive=NONPOSITIVE,
+                   level1_dir=None, level0_dir=None):
     """Fetch a raster if needed, make its thumbnails and write its record.
 
     Parameters
@@ -1061,11 +1062,15 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
     output_root : str
         Top directory of the thumbnails.
     work_dir : str, optional
-        Directory for downloads. A temporary directory by default.
+        Directory for downloads, which are removed when the raster is done. A
+        temporary directory by default.
     calibration : str, default='del_zanna_2025'
         Calibration of the intensities.
     min_peak_snr, min_good_fraction, nonpositive
         As for :func:`make_thumbnails`.
+    level1_dir, level0_dir : str, optional
+        Local copies of the MSSL mirror and the level 0 archive, as for
+        :func:`eismaps.archive.list_rasters`.
 
     Returns
     -------
@@ -1086,11 +1091,12 @@ def process_raster(timestamp_or_file, output_root, work_dir=None, calibration='d
                 record = ({'timestamp': timestamp, 'windows': [], 'skipped': skipped} if skipped else
                           make_level0_thumbnails(timestamp_or_file, output_root, min_good_fraction, nonpositive))
             else:
-                data_file = timestamp_or_file if local else fetch_raster(timestamp, temporary)
+                data_file = timestamp_or_file if local else fetch_raster(timestamp, temporary, level1_dir)
                 record = make_thumbnails(data_file, output_root, calibration, min_peak_snr, min_good_fraction,
                                          nonpositive)
         except RasterUnavailable as error:
-            record = _level0_record(timestamp, output_root, temporary, str(error), min_good_fraction, nonpositive)
+            record = _level0_record(timestamp, output_root, temporary, str(error), min_good_fraction, nonpositive,
+                                    level0_dir)
         except ConnectionError as error:
             record = {'timestamp': timestamp, 'error': str(error)}
         except Exception:
@@ -1139,7 +1145,11 @@ def main(argv=None):
     parser.add_argument('rasters', nargs='*', help="Timestamps as YYYYMMDD_HHMMSS, or paths of level 1 data files or level 0 FITS files")
     parser.add_argument('--date', action='append', default=[], help='Add every raster of a day (YYYY-MM-DD)')
     parser.add_argument('--output', required=True, help='Top directory of the thumbnails')
-    parser.add_argument('--work', default=None, help='Directory for downloads')
+    parser.add_argument('--work', default=None, help='Directory for downloads, which are removed after each raster')
+    parser.add_argument('--level1-dir', default=None,
+                        help='Local copy of the MSSL level 1 mirror (YYYY/MM/DD/eis_<time>.data.h5), read in place')
+    parser.add_argument('--level0-dir', default=None,
+                        help='Local copy of the level 0 archive (YYYY/MM/DD/eis_l0_<time>.fits.gz), read in place')
     parser.add_argument('--processes', type=int, default=1, help='Rasters to process at once')
     parser.add_argument('--calibration', default='del_zanna_2025', choices=CALIBRATION_METHODS,
                         help='Intensity calibration')
@@ -1163,15 +1173,15 @@ def main(argv=None):
     failed_dates = []
     for date in args.date:
         try:
-            rasters.extend(list_rasters(date))
+            rasters.extend(list_rasters(date, args.level1_dir, args.level0_dir))
         except ConnectionError as error:
             print(error, flush=True)
             failed_dates.append(date)
     if not args.overwrite:
         rasters = [r for r in rasters if not _is_done(args.output, r)]
 
-    jobs = [(r, args.output, args.work, args.calibration, args.min_peak_snr, args.min_good_fraction, args.nonpositive)
-            for r in rasters]
+    jobs = [(r, args.output, args.work, args.calibration, args.min_peak_snr, args.min_good_fraction, args.nonpositive,
+             args.level1_dir, args.level0_dir) for r in rasters]
     with multiprocessing.Pool(args.processes) as pool:
         for record in pool.imap_unordered(_process, jobs):
             failed = sum(_window_failed(w) for w in record.get('windows', []))

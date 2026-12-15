@@ -3,6 +3,11 @@
 Level 1 files are taken from the MSSL mirror if a complete copy is there, and
 from NRL otherwise. Some files on the mirror are truncated, so each download is
 opened before it is accepted. Level 0 files come from the archive at RAL.
+
+On a machine that holds a copy of the mirror or of the level 0 archive, give
+its directory as `level1_dir` or `level0_dir`. Files there are read in place,
+in the same `YYYY/MM/DD` layout as the servers, and files missing or
+incomplete there are downloaded instead.
 """
 
 import http.client
@@ -18,7 +23,9 @@ import certifi
 import h5py
 from astropy.io import fits
 
-SERVERS = ('https://vsolar.mssl.ucl.ac.uk/eispac/hdf5', 'https://eis.nrl.navy.mil/level1/hdf5')
+MIRROR_SERVER = 'https://vsolar.mssl.ucl.ac.uk/eispac/hdf5'
+NRL_SERVER = 'https://eis.nrl.navy.mil/level1/hdf5'
+SERVERS = (MIRROR_SERVER, NRL_SERVER)
 LEVEL0_SERVER = 'http://solar.ads.rl.ac.uk/MSSL-data/eis/level0'
 TIMEOUT = 120  # seconds
 
@@ -45,7 +52,29 @@ def _day_path(timestamp):
     return f'{timestamp[:4]}/{timestamp[4:6]}/{timestamp[6:8]}'
 
 
-def list_rasters(date):
+def _servers(level1_dir):
+    """Return the level 1 servers to use; a local copy of the mirror replaces the mirror."""
+    return (NRL_SERVER,) if level1_dir is not None else SERVERS
+
+
+def _local_names(root, day):
+    """Return the file names in a local copy's directory for a day, none if it has no directory."""
+    directory = os.path.join(root, _day_path(day))
+    return os.listdir(directory) if os.path.isdir(directory) else []
+
+
+def _local_level0(level0_dir, timestamp):
+    """Return the path of a raster's level 0 file in a local copy, or None if it is not there."""
+    if level0_dir is None:
+        return None
+    for name in (f'eis_l0_{timestamp}.fits.gz', f'eis_l0_{timestamp}.fits'):
+        path = os.path.join(level0_dir, _day_path(timestamp), name)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def list_rasters(date, level1_dir=None, level0_dir=None):
     """Return the timestamps of the rasters of a day on any server.
 
     Rasters with only a level 0 file are included.
@@ -54,6 +83,11 @@ def list_rasters(date):
     ----------
     date : str
         Day as 'YYYYMMDD' or 'YYYY-MM-DD'.
+    level1_dir : str, optional
+        Local copy of the MSSL mirror, listed in place of the mirror. NRL is
+        still listed, for files missing from the copy.
+    level0_dir : str, optional
+        Local copy of the level 0 archive, listed in place of RAL.
 
     Returns
     -------
@@ -66,14 +100,16 @@ def list_rasters(date):
         If a server does not answer, as the day could then be incomplete.
     """
     day = date.replace('-', '')
+    level1 = r'eis_(\d{8}_\d{6})\.data\.h5'
+    level0 = r'eis_l0_(\d{8}_\d{6})\.fits(?:\.gz)?'
     found = set()
-    patterns = [(server, r'eis_(\d{8}_\d{6})\.data\.h5') for server in SERVERS]
-    patterns.append((LEVEL0_SERVER, r'eis_l0_(\d{8}_\d{6})\.fits(?:\.gz)?"'))
-    for server, pattern in patterns:
-        listing = _listing(server, day, date)
-        if listing is None:
-            continue
-        found.update(re.findall(pattern, listing))
+    for server in _servers(level1_dir):
+        found.update(re.findall(level1, _listing(server, day, date) or ''))
+    if level0_dir is None:
+        found.update(re.findall(level0 + '"', _listing(LEVEL0_SERVER, day, date) or ''))
+    for root, pattern in ((level1_dir, level1), (level0_dir, level0)):
+        if root is not None:
+            found.update(m.group(1) for name in _local_names(root, day) if (m := re.fullmatch(pattern, name)))
     return sorted(found)
 
 
@@ -128,15 +164,18 @@ def _readable(path):
         return False
 
 
-def fetch_raster(timestamp, directory):
-    """Download the data and header files of a raster.
+def fetch_raster(timestamp, directory, level1_dir=None):
+    """Find or download the data and header files of a raster.
 
     Parameters
     ----------
     timestamp : str
         Raster start time as 'YYYYMMDD_HHMMSS'.
     directory : str
-        Directory for the files.
+        Directory for downloaded files.
+    level1_dir : str, optional
+        Local copy of the MSSL mirror. Complete files there are used in place,
+        and are not copied.
 
     Returns
     -------
@@ -151,12 +190,17 @@ def fetch_raster(timestamp, directory):
         If no server has complete files and one did not answer, so that the
         raster can be tried again later.
     """
+    if level1_dir is not None:
+        local = {kind: os.path.join(level1_dir, _day_path(timestamp), f'eis_{timestamp}.{kind}.h5')
+                 for kind in ('data', 'head')}
+        if all(os.path.exists(p) and _readable(p) for p in local.values()):
+            return local['data']
     os.makedirs(directory, exist_ok=True)
     paths = {kind: os.path.join(directory, f'eis_{timestamp}.{kind}.h5') for kind in ('data', 'head')}
     if all(os.path.exists(p) and _readable(p) for p in paths.values()):
         return paths['data']
     failures = []
-    for server in SERVERS:
+    for server in _servers(level1_dir):
         try:
             for kind, path in paths.items():
                 _download(f'{server}/{_day_path(timestamp)}/eis_{timestamp}.{kind}.h5', path)
@@ -181,14 +225,22 @@ def _level0_url(timestamp):
     return f'{LEVEL0_SERVER}/{_day_path(timestamp)}/eis_l0_{timestamp}.fits.gz'
 
 
-def level0_header(timestamp):
+def level0_header(timestamp, level0_dir=None):
     """Return the primary header of a raster's level 0 file without downloading all of it.
+
+    A readable file in the local copy `level0_dir` is used if there is one.
 
     Raises
     ------
     RasterUnavailable
         If the file cannot be read.
     """
+    local = _local_level0(level0_dir, timestamp)
+    if local is not None:
+        try:
+            return fits.getheader(local)
+        except (OSError, ValueError, EOFError):
+            pass
     end = b'END'.ljust(80)
     inflate = zlib.decompressobj(wbits=31)
     text = b''
@@ -219,15 +271,18 @@ def _readable_level0(path):
         return False
 
 
-def fetch_level0(timestamp, directory):
-    """Download the level 0 file of a raster.
+def fetch_level0(timestamp, directory, level0_dir=None):
+    """Find or download the level 0 file of a raster.
 
     Parameters
     ----------
     timestamp : str
         Raster start time as 'YYYYMMDD_HHMMSS'.
     directory : str
-        Directory for the file.
+        Directory for a downloaded file.
+    level0_dir : str, optional
+        Local copy of the level 0 archive. A complete file there is used in
+        place, and is not copied.
 
     Returns
     -------
@@ -239,6 +294,9 @@ def fetch_level0(timestamp, directory):
     RasterUnavailable
         If there is no complete file.
     """
+    local = _local_level0(level0_dir, timestamp)
+    if local is not None and _readable_level0(local):
+        return local
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, f'eis_l0_{timestamp}.fits.gz')
     try:
