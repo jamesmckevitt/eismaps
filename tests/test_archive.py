@@ -37,12 +37,14 @@ def test_day_with_no_directory_is_empty(monkeypatch):
 
 
 def test_outage_is_not_an_empty_day(monkeypatch):
+    monkeypatch.setattr(archive, 'LISTING_WAIT', 0)
     monkeypatch.setattr('urllib.request.urlopen', http_error(503))
     with pytest.raises(ConnectionError):
         archive.list_rasters('2013-01-16')
 
 
 def test_one_server_down_is_an_outage(monkeypatch):
+    monkeypatch.setattr(archive, 'LISTING_WAIT', 0)
     # A 404 from one server says nothing about a day the other could not list.
     def urlopen(url, timeout, context=None):
         if 'mssl' in url:
@@ -139,3 +141,33 @@ def test_missing_everywhere_is_unavailable(tmp_path, monkeypatch):
     monkeypatch.setattr('urllib.request.urlopen', http_error(404))
     with pytest.raises(archive.RasterUnavailable):
         archive.fetch_raster('20251002_200728', str(tmp_path))
+
+
+def test_listing_is_tried_again_after_a_server_error(monkeypatch):
+    calls = []
+    good = listing_of(['eis_20070705_000013.data.h5'])
+
+    def urlopen(url, timeout, context=None):
+        calls.append(url)
+        if 'mssl' in url and len(calls) == 1:
+            raise urllib.error.HTTPError(url, 502, 'Proxy Error', None, None)
+        return good(url, timeout, context)
+
+    monkeypatch.setattr(archive, 'LISTING_WAIT', 0)
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    assert archive.list_rasters('2007-07-05') == ['20070705_000013']
+    assert sum('mssl' in url for url in calls) == 2
+
+
+def test_refused_listing_is_not_tried_again(monkeypatch):
+    calls = []
+
+    def urlopen(url, timeout, context=None):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 403, 'Forbidden', None, None)
+
+    monkeypatch.setattr(archive, 'LISTING_WAIT', 0)
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    with pytest.raises(ConnectionError):
+        archive.list_rasters('2007-07-05')
+    assert len(calls) == 1

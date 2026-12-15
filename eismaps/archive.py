@@ -9,6 +9,7 @@ import http.client
 import os
 import re
 import ssl
+import time
 import urllib.error
 import urllib.request
 import zlib
@@ -20,6 +21,12 @@ from astropy.io import fits
 SERVERS = ('https://vsolar.mssl.ucl.ac.uk/eispac/hdf5', 'https://eis.nrl.navy.mil/level1/hdf5')
 LEVEL0_SERVER = 'http://solar.ads.rl.ac.uk/MSSL-data/eis/level0'
 TIMEOUT = 120  # seconds
+
+# A day listing refused by a busy server is tried this many times, this many
+# seconds apart. Listings of busy days can take a minute, and a busy server
+# then answers with a gateway error.
+LISTING_ATTEMPTS = 3
+LISTING_WAIT = 60
 
 # Largest part of a level 0 file read to find its primary header, in bytes.
 MAX_HEADER_BYTES = 1 << 20
@@ -63,18 +70,41 @@ def list_rasters(date):
     patterns = [(server, r'eis_(\d{8}_\d{6})\.data\.h5') for server in SERVERS]
     patterns.append((LEVEL0_SERVER, r'eis_l0_(\d{8}_\d{6})\.fits(?:\.gz)?"'))
     for server, pattern in patterns:
+        listing = _listing(server, day, date)
+        if listing is None:
+            continue
+        found.update(re.findall(pattern, listing))
+    return sorted(found)
+
+
+def _listing(server, day, date):
+    """Return a server's listing of a day, or None if the day has no directory.
+
+    A listing refused with a server error (5xx), 408 or 429 is tried up to
+    `LISTING_ATTEMPTS` times. Other failures are reported at once.
+
+    Raises
+    ------
+    ConnectionError
+        If the server still does not give the listing.
+    """
+    for attempt in range(LISTING_ATTEMPTS):
+        if attempt:
+            time.sleep(LISTING_WAIT)
         try:
             with urllib.request.urlopen(f'{server}/{_day_path(day)}/', timeout=TIMEOUT, context=CONTEXT) as response:
-                listing = response.read().decode('utf-8', 'replace')
+                return response.read().decode('utf-8', 'replace')
         except urllib.error.HTTPError as error:
             # A day with no observations has no directory.
             if error.code == 404:
-                continue
-            raise ConnectionError(f'{server} gave status {error.code} for {date}') from error
+                return None
+            failure = ConnectionError(f'{server} gave status {error.code} for {date}')
+            if error.code < 500 and error.code not in (408, 429):
+                raise failure from error
+            failure.__cause__ = error
         except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
             raise ConnectionError(f'{server} did not answer for {date}') from error
-        found.update(re.findall(pattern, listing))
-    return sorted(found)
+    raise failure
 
 
 def _download(url, path):
