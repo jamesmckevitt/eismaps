@@ -254,3 +254,16 @@ def test_local_level0_copy_is_listed_in_place_of_ral(tmp_path, monkeypatch):
     monkeypatch.setattr('urllib.request.urlopen', urlopen)
     assert archive.list_rasters('2013-01-16', level0_dir=str(tmp_path / 'level0')) == ['20130116_120000']
     assert not any(url.startswith(archive.LEVEL0_SERVER) for url in urls)
+
+
+def test_nrl_outage_with_a_local_mirror_lists_the_local_copy(tmp_path, monkeypatch):
+    local_raster(tmp_path, '20130116_093720')
+
+    def urlopen(url, timeout, context=None):
+        if 'nrl' in url:
+            raise urllib.error.URLError('timed out')
+        return io.BytesIO(b'')
+
+    monkeypatch.setattr('urllib.request.urlopen', urlopen)
+    with pytest.warns(UserWarning, match='Only the local copy'):
+        assert archive.list_rasters('2013-01-16', level1_dir=str(tmp_path)) == ['20130116_093720']

@@ -17,6 +17,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+import warnings
 import zlib
 
 import certifi
@@ -85,7 +86,8 @@ def list_rasters(date, level1_dir=None, level0_dir=None):
         Day as 'YYYYMMDD' or 'YYYY-MM-DD'.
     level1_dir : str, optional
         Local copy of the MSSL mirror, listed in place of the mirror. NRL is
-        still listed, for files missing from the copy.
+        still listed, for files missing from the copy. If NRL cannot be
+        listed, a warning is given and the local listing is used.
     level0_dir : str, optional
         Local copy of the level 0 archive, listed in place of RAL.
 
@@ -104,7 +106,13 @@ def list_rasters(date, level1_dir=None, level0_dir=None):
     level0 = r'eis_l0_(\d{8}_\d{6})\.fits(?:\.gz)?'
     found = set()
     for server in _servers(level1_dir):
-        found.update(re.findall(level1, _listing(server, day, date) or ''))
+        try:
+            found.update(re.findall(level1, _listing(server, day, date) or ''))
+        except ConnectionError as error:
+            # With a local copy, the rasters missing from it are found on a later run.
+            if level1_dir is None:
+                raise
+            warnings.warn(f'{error}. Only the local copy was listed.', stacklevel=2)
     if level0_dir is None:
         found.update(re.findall(level0 + '"', _listing(LEVEL0_SERVER, day, date) or ''))
     for root, pattern in ((level1_dir, level1), (level0_dir, level0)):
