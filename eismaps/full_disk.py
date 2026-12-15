@@ -61,6 +61,18 @@ def _resolve_ncpu(ncpu):
     raise ValueError("ncpu must be a positive integer or 'max'.")
 
 
+def _check_overlap(overlap):
+    """Return a valid `overlap` option, with 'nan' as NaN, or raise ValueError."""
+    if isinstance(overlap, str):
+        if overlap == 'nan':
+            return np.nan
+        if overlap in ('max', 'mean'):
+            return overlap
+    elif isinstance(overlap, numbers.Real):
+        return overlap
+    raise ValueError("overlap must be 'max', 'mean', 'nan' or a number.")
+
+
 def _rotation_state_per_thread():
     """Return True if sunpy keeps the state of propagate_with_solar_surface per thread.
 
@@ -688,6 +700,7 @@ def make_helioprojective_map(
 
     if reference_map not in ('first', 'last'):
         raise ValueError("reference_map must be 'first' or 'last'.")
+    overlap = _check_overlap(overlap)
 
     # Suppress SunPy INFO messages about missing solar radius metadata
     sunpy_logger = logging.getLogger('sunpy')
@@ -916,13 +929,7 @@ def make_carrington_map(map_files, save_dir, wavelength, measurement, overlap, a
 
     if reference_map not in ('first', 'last'):
         raise ValueError("reference_map must be 'first' or 'last'.")
-    if isinstance(overlap, str):
-        if overlap == 'nan':
-            overlap = np.nan
-        elif overlap not in ('max', 'mean'):
-            raise ValueError("overlap must be 'max', 'mean', 'nan' or a number.")
-    elif not isinstance(overlap, numbers.Real):
-        raise ValueError("overlap must be 'max', 'mean', 'nan' or a number.")
+    overlap = _check_overlap(overlap)
 
     map_files = _normalise_map_collection(map_files)
 
